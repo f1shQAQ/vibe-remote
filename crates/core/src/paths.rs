@@ -22,6 +22,11 @@ pub fn bridge_file() -> PathBuf {
     data_dir().join("bridge.json")
 }
 
+/// Exists once the user has been told that the app stays in the tray.
+pub fn tray_hint_file() -> PathBuf {
+    data_dir().join("tray-hint-shown")
+}
+
 /// Writes through a temporary file, so a crash never leaves half a file behind.
 pub fn write_atomic(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {

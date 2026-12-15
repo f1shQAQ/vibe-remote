@@ -83,7 +83,7 @@ export function Settings({ info, config, status, update, replace, report }: Prop
           <input type="checkbox" checked={config.close_to_tray} onChange={(e) => set({ close_to_tray: e.target.checked })} />
           关闭窗口后继续在托盘运行
         </label>
-        <p className="note">{config.close_to_tray ? "要完全停止，请在托盘图标的菜单里选“退出”。" : "关闭窗口就会完全退出，手柄马上恢复成普通手柄。"}</p>
+        <p className="note">{config.close_to_tray ? "关闭窗口后手柄、语音和审批照常工作。左键点托盘图标可以重新打开窗口；要完全退出，请右键托盘图标选“退出”。" : "关闭窗口就会完全退出，手柄马上恢复成普通手柄。"}</p>
       </section>
       <section className="card">
         <h2>备份</h2>

@@ -179,6 +179,13 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+/// Says once that the app is still there after its window closed.
+fn tray_hint(app: &AppHandle) {
+    if std::fs::File::create_new(paths::tray_hint_file()).is_ok() {
+        let _ = app.emit("notice", "VibeRemote 仍在系统托盘运行，手柄照常可用。要退出，请右键托盘图标选“退出”。图标可能收在任务栏的“^”里。");
+    }
+}
+
 /// Lets go of every key and stops the helpers. Afterwards nothing of the mapping is left.
 fn shut_down(app: &AppHandle) {
     let state = app.state::<App>();
@@ -307,6 +314,7 @@ fn main() {
                 if app.state::<App>().config.lock().unwrap().close_to_tray {
                     api.prevent_close();
                     let _ = window.hide();
+                    tray_hint(app);
                 } else {
                     app.exit(0);
                 }

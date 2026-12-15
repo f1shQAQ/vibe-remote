@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub const VERSION: u32 = 1;
+/// 2: closing the window keeps the app in the tray by default.
+pub const VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -157,6 +158,7 @@ pub struct Config {
     pub approval_wait_secs: u64,
     /// Requests are only sent to the pad if it was used this recently.
     pub approval_recent_minutes: u64,
+    /// Closing the window only hides it; "quit" in the tray menu ends the app.
     pub close_to_tray: bool,
     /// Approve and reject press the buttons on Grok Bot's approval cards while it is in front.
     pub grok_bot: bool,
@@ -178,7 +180,7 @@ impl Default for Config {
             rumble: true,
             approval_wait_secs: 45,
             approval_recent_minutes: 5,
-            close_to_tray: false,
+            close_to_tray: true,
             grok_bot: true,
             antigravity_all_commands: false,
         }
@@ -214,9 +216,13 @@ pub fn default_profile() -> Profile {
 
 impl Config {
     pub fn parse(text: &str) -> Result<Self, String> {
-        let config: Config = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("配置格式不正确：{e}"))?;
+        let mut config: Config = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("配置格式不正确：{e}"))?;
         if config.version > VERSION {
             return Err("这份配置来自更新的版本，请先升级软件".into());
+        }
+        // Version 1 always wrote its default of `false`, so that value was not a choice.
+        if config.version < 2 {
+            config.close_to_tray = true;
         }
         Ok(config.sanitized())
     }
@@ -311,6 +317,26 @@ mod tests {
         let sparse = Config::parse(r#"{"version":1,"hold_ms":5}"#).unwrap();
         assert_eq!(sparse.hold_ms, 100);
         assert_eq!(sparse.profiles.len(), 1);
+    }
+
+    #[test]
+    fn version_1_moves_to_the_tray_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        std::fs::write(&path, r#"{"version":1,"close_to_tray":false,"rumble":false}"#).unwrap();
+        let (mut c, warning) = Config::load(&path);
+        assert!(c.close_to_tray && !c.rumble && warning.is_none());
+        assert_eq!(c.version, VERSION);
+        // Turned off afterwards, it stays off.
+        c.close_to_tray = false;
+        c.sanitized().save(&path).unwrap();
+        assert!(!Config::load(&path).0.close_to_tray);
+    }
+
+    #[test]
+    fn version_2_keeps_the_choice() {
+        assert!(!Config::parse(r#"{"version":2,"close_to_tray":false}"#).unwrap().close_to_tray);
+        assert!(Config::parse(r#"{"version":2}"#).unwrap().close_to_tray);
     }
 
     #[test]

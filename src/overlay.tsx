@@ -27,7 +27,7 @@ function Overlay() {
   }, []);
   useEffect(() => {
     if (!notice) return;
-    const t = setTimeout(() => setNotice(null), 3200);
+    const t = setTimeout(() => setNotice(null), Math.max(3200, notice.length * 120));
     return () => clearTimeout(t);
   }, [notice]);
   useEffect(() => {
