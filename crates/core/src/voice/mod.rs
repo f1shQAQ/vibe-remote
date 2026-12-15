@@ -182,7 +182,8 @@ fn spawn_elevated(port: u16, token: &str) -> Result<(), String> {
     })
 }
 
-/// The helper's main loop. `start` and `stop` drive the microphone; it stops whatever it started on the way out.
+/// The helper's main loop. `stop` also runs on the way out, so a recording never outlives the app. It has to cope
+/// with being called when there is nothing to stop.
 pub fn helper_loop(
     port: u16,
     token: &str,
@@ -193,19 +194,25 @@ pub fn helper_loop(
     stream.set_nodelay(true)?;
     writeln!(stream, "{token}")?;
     let reader = BufReader::new(stream.try_clone()?);
-    let mut talking = false;
-    for line in reader.lines().map_while(Result::ok) {
-        let event = match line.as_str() {
-            "start" if !talking => start(),
-            "stop" if talking => stop(),
-            _ => continue,
-        };
-        talking = matches!(event, VoiceEvent::Started);
-        writeln!(stream, "{}", serde_json::to_string(&event)?)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in reader.lines().map_while(Result::ok) {
+            let _ = tx.send(line == "start");
+        }
+    });
+    // Ends when the app closes the connection.
+    while let Ok(mut talk) = rx.recv() {
+        // Starting and stopping take a moment. After quick presses only the last one still counts.
+        while let Ok(newer) = rx.try_recv() {
+            talk = newer;
+        }
+        let event = if talk { start() } else { stop() };
+        // Even if the app is gone by now, the loop has to end normally and stop the recording.
+        if writeln!(stream, "{}", serde_json::to_string(&event)?).is_err() {
+            break;
+        }
     }
-    if talking {
-        stop();
-    }
+    stop();
     Ok(())
 }
 
@@ -260,6 +267,40 @@ mod tests {
         }
         assert_eq!(stops.load(SeqCst), 2);
         assert!(!helper.send(true));
+    }
+
+    #[test]
+    fn quick_presses_end_with_the_last_one() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let log = Arc::new(Mutex::new(vec![]));
+        let (a, b) = (log.clone(), log.clone());
+        let helper = std::thread::spawn(move || {
+            let slow = |log: &Mutex<Vec<&str>>, what| {
+                log.lock().unwrap().push(what);
+                std::thread::sleep(Duration::from_millis(150));
+            };
+            helper_loop(
+                port,
+                "t",
+                move || {
+                    slow(&a, "start");
+                    VoiceEvent::Started
+                },
+                move || {
+                    slow(&b, "stop");
+                    VoiceEvent::Stopped
+                },
+            )
+        });
+        let (mut s, _) = listener.accept().unwrap();
+        s.write_all(b"start\n").unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        s.write_all(b"stop\nstart\nstop\nstart\nstop\n").unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(*log.lock().unwrap(), ["start", "stop"]);
+        drop(s);
+        helper.join().unwrap().unwrap();
     }
 
     #[test]

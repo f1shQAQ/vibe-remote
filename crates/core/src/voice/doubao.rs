@@ -2,6 +2,7 @@
 //! Verified with Doubao input method 1.1.3.7.
 use super::VoiceEvent;
 use crate::foreground::process_name;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::core::{Interface, BOOL};
 use windows::Win32::Foundation::*;
@@ -92,13 +93,10 @@ fn wait(pid: u32, recording: bool, ms: u64) -> bool {
 fn click(bar: Toolbar) -> bool {
     let (x, y) = button_at(bar.width, bar.height);
     let at = LPARAM(((y << 16) | x) as isize);
-    unsafe {
-        let down = PostMessageW(Some(bar.hwnd), WM_MOUSEMOVE, WPARAM(0), at)
-            .and_then(|_| PostMessageW(Some(bar.hwnd), WM_LBUTTONDOWN, WPARAM(1), at));
-        std::thread::sleep(Duration::from_millis(30));
-        let up = PostMessageW(Some(bar.hwnd), WM_LBUTTONUP, WPARAM(0), at);
-        down.is_ok() && up.is_ok()
-    }
+    // All in one go. The real pointer is elsewhere, so Windows follows the move with a "mouse left" message, and
+    // if that arrives between press and release the button forgets the press.
+    let steps = [(WM_MOUSEMOVE, 0), (WM_LBUTTONDOWN, 1), (WM_LBUTTONUP, 0)];
+    steps.into_iter().all(|(message, buttons)| unsafe { PostMessageW(Some(bar.hwnd), message, WPARAM(buttons), at) }.is_ok())
 }
 
 /// Call once in the helper process before anything else.
@@ -109,6 +107,9 @@ pub fn init() {
     }
 }
 
+/// We pressed the button and have not yet seen the recording end.
+static OURS: AtomicBool = AtomicBool::new(false);
+
 pub fn start() -> VoiceEvent {
     let fail = |m: &str| VoiceEvent::Failed { message: m.into() };
     let Some(bar) = toolbar() else {
@@ -116,13 +117,14 @@ pub fn start() -> VoiceEvent {
     };
     // The button is a toggle. If the user is already talking, pressing it would cut them off.
     if is_recording(bar.pid) {
-        return fail("豆包已经在录音");
+        return if OURS.load(Relaxed) { VoiceEvent::Started } else { fail("豆包已经在录音") };
     }
-    // Once in a while the first press is lost. It is only repeated while Doubao is certainly not recording.
+    // A press can get lost. It is only repeated while Doubao is certainly not recording.
     for patience in [900, 1500] {
         if !click(bar) {
             return fail("点不到豆包的麦克风按钮");
         }
+        OURS.store(true, Relaxed);
         if wait(bar.pid, true, patience) {
             return VoiceEvent::Started;
         }
@@ -130,13 +132,22 @@ pub fn start() -> VoiceEvent {
     fail("豆包没有开始录音，请检查麦克风")
 }
 
+/// Ends a recording we started, and only reports success once Doubao has really stopped.
 pub fn stop() -> VoiceEvent {
-    if let Some(bar) = toolbar() {
-        if is_recording(bar.pid) && click(bar) {
-            wait(bar.pid, false, 3000);
+    if !OURS.load(Relaxed) {
+        return VoiceEvent::Stopped;
+    }
+    for _ in 0..5 {
+        let Some(bar) = toolbar() else {
+            std::thread::sleep(Duration::from_millis(300));
+            continue;
+        };
+        if !is_recording(bar.pid) || (click(bar) && wait(bar.pid, false, 1200)) {
+            OURS.store(false, Relaxed);
+            return VoiceEvent::Stopped;
         }
     }
-    VoiceEvent::Stopped
+    VoiceEvent::Failed { message: "豆包可能还在录音，请点一下它工具栏上的麦克风".into() }
 }
 
 #[cfg(test)]
