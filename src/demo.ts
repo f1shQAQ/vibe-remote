@@ -7,7 +7,7 @@ const keys = (...k: string[]) => press({ type: "keys", keys: k });
 const config: Config = {
   version: 1, default_profile: "default", voice: { mode: "doubao", keys: ["AltRight"] },
   hold_ms: 220, double_ms: 260, trigger_threshold: 0.35, deadzone: 0.18, rumble: true,
-  approval_wait_secs: 45, approval_recent_minutes: 5, close_to_tray: false,
+  approval_wait_secs: 45, approval_recent_minutes: 5, close_to_tray: false, grok_bot: true, antigravity_all_commands: false,
   profiles: [
     {
       id: "default", name: "默认", apps: [], approve_keys: [], reject_keys: [],
@@ -22,13 +22,14 @@ const config: Config = {
   ],
 };
 const snapshot: Snapshot = {
-  config, warning: null, autostart: false, platform: "windows", version: "0.1.0",
+  config, warning: null, autostart: false, platform: "windows", version: "0.2.0",
   approval: { id: 1, agent: "Claude", project: "vibe-remote", title: "运行命令", detail: "pnpm test && cargo test -p vibe-remote-core", truncated: false, more: 1 },
   status: { pads: [{ id: 0, name: "Xbox Controller" }], pad: 0, chosen_pad: null, pressed: [], axes: [0, 0, 0, 0, 0, 0], paused: false, preview: true, profile: "default", forced_profile: null, app: "codex", helper: "ready", toolbar: true, talking: false },
 };
 let agents: AgentInfo[] = [
   { agent: "claude", file: "C:\\Users\\me\\.claude\\settings.json", connected: true, outdated: false, preview: '{\n  "hooks": { "PermissionRequest": [] }\n}', error: null },
   { agent: "codex", file: "C:\\Users\\me\\.codex\\hooks.json", connected: false, outdated: false, preview: '{\n  "hooks": { "PermissionRequest": [] }\n}', error: null },
+  { agent: "antigravity", file: "C:\\Users\\me\\.gemini\\config\\hooks.json", connected: true, outdated: false, preview: "{}", error: null },
 ];
 const handlers = new Map<string, Set<(p: unknown) => void>>();
 const emit = (event: string, payload: unknown) => handlers.get(event)?.forEach((h) => h(payload));

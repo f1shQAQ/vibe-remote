@@ -158,6 +158,10 @@ pub struct Config {
     /// Requests are only sent to the pad if it was used this recently.
     pub approval_recent_minutes: u64,
     pub close_to_tray: bool,
+    /// Approve and reject press the buttons on Grok Bot's approval cards while it is in front.
+    pub grok_bot: bool,
+    /// Send every Antigravity command to the pad, not just those it would ask about.
+    pub antigravity_all_commands: bool,
 }
 
 impl Default for Config {
@@ -175,6 +179,8 @@ impl Default for Config {
             approval_wait_secs: 45,
             approval_recent_minutes: 5,
             close_to_tray: false,
+            grok_bot: true,
+            antigravity_all_commands: false,
         }
     }
 }

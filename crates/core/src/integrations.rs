@@ -1,4 +1,5 @@
-//! Connects agents through their official `PermissionRequest` hooks.
+//! Connects agents through their official hooks.
+use crate::antigravity;
 use crate::bridge::{Decision, Request};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -13,6 +14,7 @@ const TIMEOUT: u64 = 320;
 pub enum Agent {
     Claude,
     Codex,
+    Antigravity,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -28,36 +30,66 @@ pub struct Info {
 }
 
 impl Agent {
-    pub const ALL: [Agent; 2] = [Agent::Claude, Agent::Codex];
+    pub const ALL: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Antigravity];
 
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "claude" => Some(Agent::Claude),
             "codex" => Some(Agent::Codex),
+            "antigravity" => Some(Agent::Antigravity),
             _ => None,
         }
     }
 
     pub fn file(self) -> PathBuf {
+        if self == Agent::Antigravity {
+            return crate::paths::home_dir().join(".gemini").join("config").join("hooks.json");
+        }
         let (var, dir, file) = match self {
             Agent::Claude => ("CLAUDE_CONFIG_DIR", ".claude", "settings.json"),
-            Agent::Codex => ("CODEX_HOME", ".codex", "hooks.json"),
+            _ => ("CODEX_HOME", ".codex", "hooks.json"),
         };
         std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| crate::paths::home_dir().join(dir)).join(file)
     }
 
-    fn entry(self, hook: &Path) -> Value {
-        let path = hook.to_string_lossy();
-        let handler = match self {
+    /// What connecting adds: our handlers, wrapped the way the agent's file wants them.
+    fn addition(self, hook: &Path) -> Value {
+        let shell = |arg: &str| json!({ "type": "command", "command": format!("{} {arg}", shell_path(hook)), "timeout": TIMEOUT });
+        match self {
             // With `args` Claude Code starts the program directly, without a shell.
-            Agent::Claude => json!({ "type": "command", "command": path, "args": ["claude"], "timeout": TIMEOUT }),
-            Agent::Codex => {
-                let path = if path.contains(' ') { format!("\"{path}\"") } else { path.into_owned() };
-                json!({ "type": "command", "command": format!("{path} codex"), "timeout": TIMEOUT })
+            Agent::Claude => {
+                let handler = json!({ "type": "command", "command": hook.to_string_lossy(), "args": ["claude"], "timeout": TIMEOUT });
+                json!({ "hooks": { "PermissionRequest": [{ "hooks": [handler] }] } })
             }
-        };
-        json!({ "hooks": [handler] })
+            Agent::Codex => json!({ "hooks": { "PermissionRequest": [{ "hooks": [shell("codex")] }] } }),
+            Agent::Antigravity => {
+                json!({ antigravity::NAME: { "PreToolUse": [{ "matcher": antigravity::MATCHER, "hooks": [shell("antigravity")] }] } })
+            }
+        }
     }
+}
+
+/// Agents that use a shell start it in their own way, and quotes do not survive every one of them on Windows. The short
+/// form of a path has no spaces, so it does not need any.
+fn shell_path(path: &Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    if !text.contains(' ') {
+        return text;
+    }
+    #[cfg(windows)]
+    {
+        use windows::{core::HSTRING, Win32::Storage::FileSystem::GetShortPathNameW};
+        let mut buf = [0u16; 1024];
+        let n = unsafe { GetShortPathNameW(&HSTRING::from(path.as_os_str()), Some(&mut buf)) } as usize;
+        let short = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
+        // The file name has to stay recognisable, or disconnecting would not find the entry.
+        if n > 0 && !short.contains(' ') {
+            if let Some((dir, _)) = short.rsplit_once('\\') {
+                return format!("{dir}\\{}", path.file_name().unwrap_or_default().to_string_lossy());
+            }
+        }
+    }
+    format!("\"{text}\"")
 }
 
 fn read(file: &Path) -> Result<Value, String> {
@@ -82,7 +114,10 @@ fn is_ours(handler: &Value) -> bool {
 }
 
 /// Takes our handlers out and leaves everything else as it was. True if something was removed.
-fn strip(settings: &mut Value) -> bool {
+fn strip(agent: Agent, settings: &mut Value) -> bool {
+    if agent == Agent::Antigravity {
+        return settings.as_object_mut().is_some_and(|s| s.shift_remove(antigravity::NAME).is_some());
+    }
     let mut removed = false;
     let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else { return false };
     if let Some(groups) = hooks.get_mut("PermissionRequest").and_then(Value::as_array_mut) {
@@ -103,12 +138,17 @@ fn strip(settings: &mut Value) -> bool {
     removed
 }
 
-fn add(settings: &mut Value, entry: Value) -> Result<(), String> {
-    strip(settings);
+fn add(agent: Agent, settings: &mut Value, addition: Value) -> Result<(), String> {
+    strip(agent, settings);
     let bad = || "现有的 hooks 配置格式不符合预期，没有改动它".to_string();
-    let hooks = settings.as_object_mut().ok_or_else(bad)?.entry("hooks").or_insert_with(|| json!({}));
+    let settings = settings.as_object_mut().ok_or_else(bad)?;
+    if agent == Agent::Antigravity {
+        settings.insert(antigravity::NAME.into(), addition[antigravity::NAME].clone());
+        return Ok(());
+    }
+    let hooks = settings.entry("hooks").or_insert_with(|| json!({}));
     let groups = hooks.as_object_mut().ok_or_else(bad)?.entry("PermissionRequest").or_insert_with(|| json!([]));
-    groups.as_array_mut().ok_or_else(bad)?.push(entry);
+    groups.as_array_mut().ok_or_else(bad)?.push(addition["hooks"]["PermissionRequest"][0].clone());
     Ok(())
 }
 
@@ -123,18 +163,23 @@ fn write(file: &Path, settings: &Value) -> Result<(), String> {
 }
 
 pub fn info(agent: Agent, file: &Path, hook: &Path) -> Info {
-    let entry = agent.entry(hook);
+    let addition = agent.addition(hook);
     let (mut connected, mut outdated, mut error) = (false, false, None);
     match read(file) {
+        Ok(v) if agent == Agent::Antigravity => {
+            let ours = &v[antigravity::NAME];
+            connected = !ours.is_null();
+            outdated = connected && *ours != addition[antigravity::NAME];
+        }
         Ok(v) => {
             let groups = v["hooks"]["PermissionRequest"].as_array().into_iter().flatten();
             let ours: Vec<&Value> = groups.flat_map(|g| g["hooks"].as_array().into_iter().flatten()).filter(|h| is_ours(h)).collect();
             connected = !ours.is_empty();
-            outdated = connected && !ours.iter().any(|h| **h == entry["hooks"][0]);
+            outdated = connected && !ours.iter().any(|h| **h == addition["hooks"]["PermissionRequest"][0]["hooks"][0]);
         }
         Err(e) => error = Some(e),
     }
-    let preview = serde_json::to_string_pretty(&json!({ "hooks": { "PermissionRequest": [entry] } })).unwrap_or_default();
+    let preview = serde_json::to_string_pretty(&addition).unwrap_or_default();
     Info { agent, file: file.display().to_string(), connected, outdated, preview, error }
 }
 
@@ -143,13 +188,13 @@ pub fn connect(agent: Agent, file: &Path, hook: &Path) -> Result<(), String> {
         return Err(format!("找不到审批组件：{}", hook.display()));
     }
     let mut v = read(file)?;
-    add(&mut v, agent.entry(hook))?;
+    add(agent, &mut v, agent.addition(hook))?;
     write(file, &v)
 }
 
-pub fn disconnect(file: &Path) -> Result<(), String> {
+pub fn disconnect(agent: Agent, file: &Path) -> Result<(), String> {
     let mut v = read(file)?;
-    if strip(&mut v) {
+    if strip(agent, &mut v) {
         write(file, &v)?;
     }
     Ok(())
@@ -222,7 +267,7 @@ mod tests {
         let i = info(Agent::Claude, &file, &hook);
         assert!(i.connected && !i.outdated);
         assert!(info(Agent::Claude, &file, Path::new("/elsewhere/vibe-remote-hook")).outdated);
-        disconnect(&file).unwrap();
+        disconnect(Agent::Claude, &file).unwrap();
         // Same content and the same key order.
         assert_eq!(serde_json::to_string(&read(&file).unwrap()).unwrap(), original);
     }
@@ -235,8 +280,37 @@ mod tests {
         let v = read(&file).unwrap();
         let command = v["hooks"]["PermissionRequest"][0]["hooks"][0]["command"].as_str().unwrap();
         assert!(command.ends_with(" codex"), "{command}");
-        disconnect(&file).unwrap();
+        disconnect(Agent::Codex, &file).unwrap();
         assert_eq!(read(&file).unwrap(), json!({}));
+    }
+
+    #[test]
+    fn antigravity_keeps_its_other_hooks() {
+        let (_dir, file, hook) = fixture();
+        let original = r#"{"my-linter":{"PostToolUse":[]},"other":{"enabled":false}}"#;
+        std::fs::write(&file, original).unwrap();
+        connect(Agent::Antigravity, &file, &hook).unwrap();
+        connect(Agent::Antigravity, &file, &hook).unwrap();
+        let v = read(&file).unwrap();
+        assert_eq!(v.as_object().unwrap().len(), 3);
+        assert!(v["vibe-remote"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap().ends_with(" antigravity"));
+        assert!(info(Agent::Antigravity, &file, &hook).connected && !info(Agent::Antigravity, &file, &hook).outdated);
+        disconnect(Agent::Antigravity, &file).unwrap();
+        assert_eq!(serde_json::to_string(&read(&file).unwrap()).unwrap(), original);
+    }
+
+    #[test]
+    fn commands_for_a_shell_need_no_quotes() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("My Apps 免安装");
+        std::fs::create_dir(&folder).unwrap();
+        let hook = folder.join("vibe-remote-hook.exe");
+        std::fs::write(&hook, "").unwrap();
+        let text = shell_path(&hook);
+        assert!(text.contains(MARK), "{text}");
+        // Short names can be switched off per drive; then it stays quoted.
+        assert!(!text.contains(' ') || text.starts_with('"'), "{text}");
+        assert!(text.starts_with('"') || Path::new(&text).exists(), "{text}");
     }
 
     #[test]

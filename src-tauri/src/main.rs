@@ -139,7 +139,7 @@ fn connect_agent(agent: Agent, on: bool) -> Result<Vec<Info>> {
     if on {
         integrations::connect(agent, &agent.file(), &hook_program()?)?;
     } else {
-        integrations::disconnect(&agent.file())?;
+        integrations::disconnect(agent, &agent.file())?;
     }
     agents()
 }

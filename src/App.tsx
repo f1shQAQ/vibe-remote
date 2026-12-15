@@ -83,7 +83,7 @@ export function App() {
       </header>
       <main>
         {page === "mapping" && <Mapping config={config} status={status} update={update} />}
-        {page === "agents" && <Agents config={config} update={update} report={setMessage} />}
+        {page === "agents" && <Agents platform={info.platform} config={config} update={update} report={setMessage} />}
         {page === "settings" && <Settings info={info} config={config} status={status} update={update} replace={setConfig} report={setMessage} />}
       </main>
       {message && <div className="toast" role="status">{message}<button type="button" className="quiet" onClick={() => setMessage(null)}>关闭</button></div>}

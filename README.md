@@ -36,11 +36,22 @@
 
 ## Agent 审批
 
-在“Agent 审批”页接入 Claude Code（包括 Claude 桌面端）或 Codex。它们请求权限时，屏幕右上角会显示完整内容，按手柄就能答复，窗口不用在前台。
+| Agent | 方式 | 窗口要在前台吗 | 系统 |
+| --- | --- | --- | --- |
+| Claude Code、Claude 桌面端 | 官方 hook `PermissionRequest` | 不用 | Windows、macOS、Linux |
+| Codex | 官方 hook `PermissionRequest` | 不用 | Windows、macOS、Linux |
+| Google Antigravity | 官方 hook `PreToolUse` | 不用 | Windows、macOS、Linux |
+| Grok Bot | 按审批卡片上的按钮 | 要 | 只有 Windows |
+
+前三种在“Agent 审批”页点“接入”。它们请求权限时，屏幕右上角会显示完整内容，按手柄就能答复。
 
 - 软件没运行、手柄没连接、映射已暂停、最近没碰过手柄或等待超时，都会回到 Agent 自己的确认界面，**不会自动同意**。
+- 接入只会在 Agent 的设置文件里增加一项，并留下备份；可以随时移除。Windows 上卸载软件时会自动移除，macOS 和 Linux 请先在软件里移除再删除。
 - 没有审批在等待时，“同意”和“拒绝”默认什么也不做。可以在每个配置里指定按键，用于没有接口的软件。
-- 接入只会在 Agent 的设置文件里增加一项，并留下备份；可以随时移除，卸载软件时也会自动移除。
+
+**Antigravity** 每次使用工具前都会触发 hook，所以只把它通常会询问的操作发到手柄：在沙盒外运行命令、读写项目外的文件、使用 MCP 工具。它的“始终允许”列表和禁止规则照样有效。没有系统沙盒时（Windows 11 24H2 以前），每条命令都会发到手柄。访问网页的确认还是在 Antigravity 里点。
+
+**Grok Bot** 没有开放审批接口。它在前台时，手柄通过系统的无障碍接口按下卡片上的“允许一次 / 允许”或“拒绝 / 跳过 / 暂不”，不会按“始终允许”。同时有多张卡片时不会动手，购买、发送之类文字不同的卡片也需要自己点。按钮文字依据 Grok Bot 1.11.3 的中文和英文界面。
 
 其他 Agent 可以使用[本地审批接口](docs/local-api.md)。
 
@@ -49,6 +60,21 @@
 默认关闭窗口就会完全退出：松开所有按键，停止语音组件和审批服务，手柄恢复成普通手柄。软件不安装任何驱动。想让它留在后台，可以在设置里打开“关闭窗口后继续在托盘运行”。
 
 配置保存在 `~/.vibe-remote/config.json`。
+
+## macOS
+
+还没有在 Mac 上构建和测试过。在 Mac 上构建：
+
+```sh
+xcode-select --install
+# 另外安装 Node.js 22+、pnpm 和 Rust
+pnpm install
+pnpm tauri build --bundles app,dmg
+```
+
+- 第一次启动后，在“系统设置 → 隐私与安全性 → 辅助功能”里允许 VibeRemote，否则不能模拟按键。重新构建后可能要再允许一次。
+- 语音默认是按住右 Option。请把输入法的语音快捷键设成一样的。
+- 没有手柄震动，也不能答复 Grok Bot 的卡片。
 
 ## 开发
 

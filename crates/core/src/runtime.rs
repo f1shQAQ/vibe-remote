@@ -1,5 +1,6 @@
 //! The pad loop: reads the pad, runs the mapping and carries out the actions.
 use crate::bridge::{Hub, Press};
+use crate::cards;
 use crate::config::{Action, Config, Control, Profile, Stick, StickMode, VoiceMode};
 use crate::engine::{hysteresis, stick_curve, Effect, Engine};
 use crate::foreground::{self, Foreground};
@@ -53,6 +54,7 @@ pub enum Command {
     ChoosePad(Option<usize>),
     LaunchVoice,
     Voice(Option<VoiceEvent>),
+    Card(cards::Outcome),
     Rumble,
     Quit,
 }
@@ -70,9 +72,9 @@ impl Handle {
 pub fn spawn(config: Config, hub: Arc<Hub>, on_event: impl Fn(Event) + Send + 'static) -> (Handle, std::thread::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel();
     let handle = Handle(tx);
-    let h = handle.clone();
+    let (h, commands) = (handle.clone(), handle.clone());
     let helper = Helper::new(move |e| h.send(Command::Voice(e)));
-    let body = move || run(config, hub, helper, rx, on_event);
+    let body = move || run(config, hub, helper, rx, commands, on_event);
     let thread = std::thread::Builder::new().name("pad".into()).spawn(body).expect("start pad thread");
     (handle, thread)
 }
@@ -103,6 +105,8 @@ pub struct Mapper {
     repeating: Vec<(Control, String, u64)>,
     scroll_rest: [(f32, f32); 2],
     mouse_rest: [(f32, f32); 2],
+    /// Approval cards to answer, carried out on another thread because looking for the buttons takes a moment.
+    card_presses: Vec<bool>,
     notices: Vec<String>,
     rumbles: Vec<(u16, u32)>,
 }
@@ -120,6 +124,7 @@ impl Mapper {
             repeating: vec![],
             scroll_rest: Default::default(),
             mouse_rest: Default::default(),
+            card_presses: vec![],
             notices: vec![],
             rumbles: vec![],
         };
@@ -325,10 +330,24 @@ impl Mapper {
             Press::Free => {
                 let p = self.profile();
                 let keys = if allow { p.approve_keys.clone() } else { p.reject_keys.clone() };
+                if keys.is_empty() && self.config.grok_bot && self.foreground.app == cards::GROK_BOT {
+                    self.card_presses.push(allow);
+                }
                 self.keyboard.down(&keys);
                 self.keyboard.up(&keys);
             }
         }
+    }
+
+    pub fn on_card(&mut self, outcome: cards::Outcome) {
+        let notice = match outcome {
+            cards::Outcome::Pressed => return self.rumble(0.4, 80),
+            cards::Outcome::NoCard => "没有在 Grok Bot 里看到等待审批的卡片",
+            cards::Outcome::Several => "屏幕上有多张审批卡片，请用鼠标选择",
+            cards::Outcome::Failed => "没能按到 Grok Bot 的按钮，请用鼠标点击",
+        };
+        self.notices.push(notice.into());
+        self.rumble(0.8, 180);
     }
 
     fn voice(&mut self, start: bool) {
@@ -426,7 +445,7 @@ fn play(g: &mut Gilrs, id: GamepadId, magnitude: u16, ms: u32) -> Option<Rumble>
     Some(effect)
 }
 
-fn run(config: Config, hub: Arc<Hub>, helper: Helper, rx: Receiver<Command>, on_event: impl Fn(Event)) {
+fn run(config: Config, hub: Arc<Hub>, helper: Helper, rx: Receiver<Command>, commands: Handle, on_event: impl Fn(Event)) {
     let backend = match crate::output::system() {
         Ok(b) => b,
         Err(e) => return on_event(Event::Notice(e)),
@@ -446,6 +465,9 @@ fn run(config: Config, hub: Arc<Hub>, helper: Helper, rx: Receiver<Command>, on_
     let mut last_sent = (Instant::now(), None::<Status>);
     let mut playing: Vec<(Instant, Rumble)> = vec![];
 
+    let mut answering = false;
+    let mut in_front = String::new();
+
     'main: loop {
         while let Ok(c) = rx.try_recv() {
             match c {
@@ -460,6 +482,10 @@ fn run(config: Config, hub: Arc<Hub>, helper: Helper, rx: Receiver<Command>, on_
                 Command::ChoosePad(id) => m.status.chosen_pad = id,
                 Command::LaunchVoice => m.helper.launch(),
                 Command::Voice(e) => m.on_voice(e),
+                Command::Card(o) => {
+                    answering = false;
+                    m.on_card(o);
+                }
                 Command::Rumble => m.rumble(0.7, 160),
                 Command::Quit => break 'main,
             }
@@ -526,7 +552,12 @@ fn run(config: Config, hub: Arc<Hub>, helper: Helper, rx: Receiver<Command>, on_
 
         if last_slow.is_none_or(|t| t.elapsed() > Duration::from_millis(250)) {
             last_slow = Some(Instant::now());
+            let before = std::mem::take(&mut in_front);
             m.set_foreground(foreground::current());
+            in_front = if m.status.preview { String::new() } else { m.foreground.app.clone() };
+            if m.config.grok_bot && in_front == cards::GROK_BOT && before != in_front {
+                std::thread::spawn(cards::prepare);
+            }
             m.status.pads = g.gamepads().map(|(id, p)| Pad { id: id.into(), name: p.name().to_string() }).collect();
             m.status.toolbar = m.config.voice.mode == VoiceMode::Doubao && voice::toolbar_visible();
             m.status.helper = m.helper.state();
@@ -540,6 +571,13 @@ fn run(config: Config, hub: Arc<Hub>, helper: Helper, rx: Receiver<Command>, on_
         for (magnitude, ms) in std::mem::take(&mut m.rumbles) {
             if let Some(e) = pad.and_then(|id| play(&mut g, id, magnitude, ms)) {
                 playing.push((Instant::now() + Duration::from_millis(ms as u64 + 60), e));
+            }
+        }
+        for allow in std::mem::take(&mut m.card_presses) {
+            // One at a time: a second press must not land on the card that comes next.
+            if !std::mem::replace(&mut answering, true) {
+                let commands = commands.clone();
+                std::thread::spawn(move || commands.send(Command::Card(cards::answer(cards::GROK_BOT, allow))));
             }
         }
         for n in std::mem::take(&mut m.notices) {
@@ -604,6 +642,24 @@ mod tests {
         m.set_config(c);
         m.button(Control::B, true, 100);
         assert_eq!(log.take(), ["+Enter", "-Enter"]);
+    }
+
+    #[test]
+    fn approval_cards_are_only_for_grok_bot() {
+        let (mut m, log) = mapper();
+        let press = |m: &mut Mapper, c| {
+            m.button(c, true, 0);
+            m.button(c, false, 10);
+            std::mem::take(&mut m.card_presses)
+        };
+        other_app(&mut m, "chrome");
+        assert!(press(&mut m, Control::B).is_empty());
+        other_app(&mut m, "Grok Bot.exe".to_lowercase().trim_end_matches(".exe"));
+        assert_eq!(press(&mut m, Control::B), [true]);
+        assert_eq!(press(&mut m, Control::X), [false]);
+        m.config.grok_bot = false;
+        assert!(press(&mut m, Control::B).is_empty());
+        assert!(log.take().is_empty());
     }
 
     #[test]

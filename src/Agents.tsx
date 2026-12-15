@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import type { AgentInfo, Config } from "./types";
 
-const NAMES = { claude: "Claude Code 和 Claude 桌面端", codex: "Codex" };
+const NAMES = { claude: "Claude Code 和 Claude 桌面端", codex: "Codex", antigravity: "Google Antigravity" };
 
-export function Agents({ config, update, report }: { config: Config; update: (c: Config) => void; report: (m: string) => void }) {
+interface Props { config: Config; platform: string; update: (c: Config) => void; report: (m: string) => void }
+
+export function Agents({ config, platform, update, report }: Props) {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [confirming, setConfirming] = useState<string | null>(null);
   useEffect(() => {
@@ -42,8 +44,27 @@ export function Agents({ config, update, report }: { config: Config; update: (c:
           )}
           {a.agent === "codex" && a.connected && <p className="note">Codex 要求手动信任一次：在 Codex 命令行输入 <code>/hooks</code>，或在桌面端的设置里打开 Hooks，确认 VibeRemote 这一项。</p>}
           {a.agent === "claude" && a.connected && <p className="note">已经打开的会话可能要重新开始后才会生效。</p>}
+          {a.agent === "antigravity" && a.connected && (
+            <>
+              <p className="note">只把 Antigravity 通常会询问的操作发到手柄：在沙盒外运行命令、读写项目外的文件、使用 MCP 工具。你设过“始终允许”的不会再问，你设的禁止规则也照样有效。</p>
+              <label className="check">
+                <input type="checkbox" checked={config.antigravity_all_commands} onChange={(e) => update({ ...config, antigravity_all_commands: e.target.checked })} />
+                沙盒里的命令也逐条发到手柄
+              </label>
+            </>
+          )}
         </section>
       ))}
+      {platform === "windows" && (
+        <section className="card">
+          <h2>Grok Bot</h2>
+          <label className="check">
+            <input type="checkbox" checked={config.grok_bot} onChange={(e) => update({ ...config, grok_bot: e.target.checked })} />
+            用手柄答复 Grok Bot 的审批卡片
+          </label>
+          <p className="note">Grok Bot 没有开放审批接口，所以由手柄替你按卡片上的按钮。需要先把 Grok Bot 切到前台，让卡片显示在屏幕上。“同意”只按“允许一次”或“允许”，不会按“始终允许”。有些卡片的“允许”在这一轮对话里都有效，请看清卡片上的说明。屏幕上有多张卡片，或者是购买、发送这类卡片时，需要你自己点。</p>
+        </section>
+      )}
       <section className="card">
         <h2>等待规则</h2>
         <label className="field">

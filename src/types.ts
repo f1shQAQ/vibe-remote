@@ -43,6 +43,8 @@ export interface Config {
   approval_wait_secs: number;
   approval_recent_minutes: number;
   close_to_tray: boolean;
+  grok_bot: boolean;
+  antigravity_all_commands: boolean;
 }
 
 export interface Status {
@@ -74,7 +76,7 @@ export interface Snapshot {
 }
 
 export interface AgentInfo {
-  agent: "claude" | "codex";
+  agent: "claude" | "codex" | "antigravity";
   file: string;
   connected: boolean;
   outdated: boolean;
