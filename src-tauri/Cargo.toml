@@ -1,0 +1,21 @@
+[package]
+name = "vibe-remote"
+description = "用游戏手柄遥控编程 Agent"
+authors = ["f1shQAQ"]
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "vibe-remote"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+# Only the main program uses Tauri. The two helpers in src/bin need nothing but the core.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+vibe-remote-core = { path = "../crates/core" }

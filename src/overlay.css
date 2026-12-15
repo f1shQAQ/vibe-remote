@@ -1,0 +1,15 @@
+@import "./base.css";
+html, body { overflow: hidden; background: var(--panel); user-select: none; }
+.overlay { border: 1px solid var(--line); }
+.notice { padding: 13px 16px; }
+.notice + article { border-top: 1px solid var(--line); }
+article { padding: 14px 16px 16px; display: grid; gap: 11px; }
+header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+header strong { font-size: 15px; }
+header span { color: var(--muted); font-size: 12.5px; text-align: right; overflow-wrap: anywhere; }
+pre { max-height: 340px; overflow: auto; padding: 10px 12px; border-radius: 7px; background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.warn { color: var(--warn); }
+footer { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+footer button { display: flex; justify-content: center; align-items: center; gap: 8px; padding: 9px; }
+footer button:first-child { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+kbd { font: 600 12px/1 inherit; font-family: inherit; opacity: .75; }
