@@ -1,4 +1,4 @@
-import type { Action, Binding, Config, Control, Profile, StickMode } from "./types";
+import type { Action, Binding, Config, Control, MouseButton, Profile, StickMode } from "./types";
 
 export const CONTROLS: Record<Control, string> = {
   a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT 扳机", rt: "RT 扳机", back: "Back", start: "Start",
@@ -21,6 +21,8 @@ export const STICK_CONTROLS = {
 } as const satisfies Record<string, readonly Control[]>;
 
 export const STICK_MODES: Record<StickMode, string> = { off: "不使用", scroll: "滚动页面", mouse: "移动鼠标", buttons: "当作四个按键" };
+
+export const CLICKS: Record<MouseButton, string> = { left: "鼠标左键", right: "鼠标右键", middle: "鼠标中键" };
 
 const mac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
 const NAMES: Record<string, string> = {
@@ -51,6 +53,9 @@ export const sortKeys = (keys: string[]) => [...keys.filter(isModifier), ...keys
 export const comboName = (keys: string[]) => keys.map(keyName).join(" + ");
 
 export const NONE: Action = { type: "none" };
+/** The profile in use, given its id from the status. */
+export const profileInUse = (config: Config, id: string): Profile =>
+  config.mode === "mouse" ? config.mouse : config.profiles.find((p) => p.id === id) ?? config.profiles[0];
 export const bindingOf = (p: Profile, c: Control): Binding => p.bindings[c] ?? { press: NONE, hold: NONE, double: NONE };
 
 export function isEmpty(a: Action): boolean {
@@ -62,6 +67,7 @@ export function actionName(a: Action, config: Config): string {
     case "none": return "无";
     case "keys": return a.keys.length ? comboName(a.keys) : "未设置按键";
     case "text": return a.text ? `输入“${a.text.length > 12 ? a.text.slice(0, 12) + "…" : a.text}”` : "未设置文字";
+    case "click": return CLICKS[a.button];
     case "voice": return "语音输入";
     case "approve": return "同意";
     case "reject": return "拒绝";

@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, on } from "./api";
-import { isEmpty, CONTROLS, bindingOf } from "./labels";
+import { isEmpty, CONTROLS, bindingOf, profileInUse } from "./labels";
 import type { Action, Approval, Config, Control } from "./types";
 import "./overlay.css";
 
 /** Which buttons answer, in the profile in use. */
 function buttonsFor(config: Config, profile: string, type: Action["type"]): string {
-  const p = config.profiles.find((x) => x.id === profile) ?? config.profiles[0];
+  const p = profileInUse(config, profile);
   return (Object.keys(CONTROLS) as Control[]).filter((c) => {
     const b = bindingOf(p, c);
     return b.press.type === type || (isEmpty(b.press) && b.hold.type === type);

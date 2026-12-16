@@ -1,6 +1,7 @@
 //! Connects agents through their official hooks.
 use crate::antigravity;
 use crate::bridge::{Decision, Request};
+use crate::dsh;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ pub enum Agent {
     Claude,
     Codex,
     Antigravity,
+    Dsh,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -30,8 +32,9 @@ pub struct Info {
 }
 
 impl Agent {
-    pub const ALL: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Antigravity];
+    pub const ALL: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::Antigravity, Agent::Dsh];
 
+    /// The agents that start our hook program. DSH loads a plugin instead.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "claude" => Some(Agent::Claude),
@@ -42,6 +45,9 @@ impl Agent {
     }
 
     pub fn file(self) -> PathBuf {
+        if self == Agent::Dsh {
+            return dsh::file();
+        }
         if self == Agent::Antigravity {
             return crate::paths::home_dir().join(".gemini").join("config").join("hooks.json");
         }
@@ -65,6 +71,7 @@ impl Agent {
             Agent::Antigravity => {
                 json!({ antigravity::NAME: { "PreToolUse": [{ "matcher": antigravity::MATCHER, "hooks": [shell("antigravity")] }] } })
             }
+            Agent::Dsh => Value::Null,
         }
     }
 }
@@ -153,16 +160,60 @@ fn add(agent: Agent, settings: &mut Value, addition: Value) -> Result<(), String
 }
 
 fn write(file: &Path, settings: &Value) -> Result<(), String> {
+    write_text(file, &(serde_json::to_string_pretty(settings).map_err(|e| e.to_string())? + "\n"))
+}
+
+fn write_text(file: &Path, text: &str) -> Result<(), String> {
     if file.exists() {
         let mut backup = file.as_os_str().to_os_string();
         backup.push(".vibe-remote.bak");
         std::fs::copy(file, backup).map_err(|e| format!("备份失败，没有改动原文件：{e}"))?;
     }
-    let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())? + "\n";
-    crate::paths::write_atomic(file, &text).map_err(|e| format!("写入 {} 失败：{e}", file.display()))
+    crate::paths::write_atomic(file, text).map_err(|e| format!("写入 {} 失败：{e}", file.display()))
+}
+
+fn read_text(file: &Path) -> Result<String, String> {
+    match std::fs::read_to_string(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        r => r.map_err(|e| format!("读取 {} 失败：{e}", file.display())),
+    }
+}
+
+fn dsh_info(file: &Path) -> Info {
+    let plugin = std::fs::read_to_string(dsh::plugin_file(file)).ok();
+    let state = read_text(file).and_then(|t| {
+        let connected = dsh::is_connected(&t).map_err(|e| format!("{}：{e}", file.display()))?;
+        Ok((connected, connected && !dsh::is_current(&t, plugin.as_deref())))
+    });
+    let (connected, outdated) = *state.as_ref().unwrap_or(&(false, false));
+    Info { agent: Agent::Dsh, file: file.display().to_string(), connected, outdated, preview: dsh::addition(), error: state.err() }
+}
+
+fn connect_dsh(file: &Path) -> Result<(), String> {
+    let text = dsh::add(&read_text(file)?).map_err(|e| format!("{}：{e}", file.display()))?;
+    // The plugin goes first: DSH would stumble over an entry without its file.
+    let plugin = dsh::plugin_file(file);
+    crate::paths::write_atomic(&plugin, dsh::PLUGIN).map_err(|e| format!("写入 {} 失败：{e}", plugin.display()))?;
+    write_text(file, &text)
+}
+
+fn disconnect_dsh(file: &Path) -> Result<(), String> {
+    match dsh::remove(&read_text(file)?).map_err(|e| format!("{}：{e}", file.display()))? {
+        Some(text) if text.is_empty() => std::fs::remove_file(file).map_err(|e| format!("删除 {} 失败：{e}", file.display()))?,
+        Some(text) => write_text(file, &text)?,
+        None => {}
+    }
+    let plugin = dsh::plugin_file(file);
+    let _ = std::fs::remove_file(&plugin);
+    // Only if it is empty.
+    let _ = plugin.parent().map(std::fs::remove_dir);
+    Ok(())
 }
 
 pub fn info(agent: Agent, file: &Path, hook: &Path) -> Info {
+    if agent == Agent::Dsh {
+        return dsh_info(file);
+    }
     let addition = agent.addition(hook);
     let (mut connected, mut outdated, mut error) = (false, false, None);
     match read(file) {
@@ -184,6 +235,9 @@ pub fn info(agent: Agent, file: &Path, hook: &Path) -> Info {
 }
 
 pub fn connect(agent: Agent, file: &Path, hook: &Path) -> Result<(), String> {
+    if agent == Agent::Dsh {
+        return connect_dsh(file);
+    }
     if !hook.exists() {
         return Err(format!("找不到审批组件：{}", hook.display()));
     }
@@ -193,6 +247,9 @@ pub fn connect(agent: Agent, file: &Path, hook: &Path) -> Result<(), String> {
 }
 
 pub fn disconnect(agent: Agent, file: &Path) -> Result<(), String> {
+    if agent == Agent::Dsh {
+        return disconnect_dsh(file);
+    }
     let mut v = read(file)?;
     if strip(agent, &mut v) {
         write(file, &v)?;
@@ -297,6 +354,28 @@ mod tests {
         assert!(info(Agent::Antigravity, &file, &hook).connected && !info(Agent::Antigravity, &file, &hook).outdated);
         disconnect(Agent::Antigravity, &file).unwrap();
         assert_eq!(serde_json::to_string(&read(&file).unwrap()).unwrap(), original);
+    }
+
+    #[test]
+    fn dsh_gets_a_plugin_and_an_entry() {
+        let (dir, _, hook) = fixture();
+        let file = dir.path().join(".dsh").join("cordis.patch.yml");
+        assert!(!info(Agent::Dsh, &file, &hook).connected);
+        disconnect(Agent::Dsh, &file).unwrap();
+        connect(Agent::Dsh, &file, &hook).unwrap();
+        let i = info(Agent::Dsh, &file, &hook);
+        assert!(i.connected && !i.outdated && i.error.is_none());
+        std::fs::write(dsh::plugin_file(&file), "older").unwrap();
+        assert!(info(Agent::Dsh, &file, &hook).outdated);
+        connect(Agent::Dsh, &file, &hook).unwrap();
+        assert!(!info(Agent::Dsh, &file, &hook).outdated);
+        disconnect(Agent::Dsh, &file).unwrap();
+        assert!(!file.exists() && !dsh::plugin_file(&file).parent().unwrap().exists());
+
+        std::fs::write(&file, "a: 1\n").unwrap();
+        assert!(connect(Agent::Dsh, &file, &hook).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "a: 1\n");
+        assert!(!dsh::plugin_file(&file).exists());
     }
 
     #[test]

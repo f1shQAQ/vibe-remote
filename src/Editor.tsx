@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Target } from "./Controller";
-import { bindingOf, comboName, CONTROLS, isEmpty, isKey, KEY_CODES, keyName, NONE, sortKeys, STICK_CONTROLS, STICK_MODES } from "./labels";
-import type { Action, Config, Control, Profile, Slot, StickMode } from "./types";
+import { bindingOf, CLICKS, comboName, CONTROLS, isEmpty, isKey, KEY_CODES, keyName, NONE, sortKeys, STICK_CONTROLS, STICK_MODES } from "./labels";
+import type { Action, Config, Control, MouseButton, Profile, Slot, StickMode } from "./types";
 
 /** Records a shortcut. Keys the system keeps for itself can be added from the list. */
 export function KeyRecorder({ keys, onChange }: { keys: string[]; onChange: (keys: string[]) => void }) {
@@ -62,6 +62,7 @@ export function KeyRecorder({ keys, onChange }: { keys: string[]; onChange: (key
 const TYPES: [Action["type"], string][] = [
   ["none", "无"],
   ["keys", "按键或快捷键"],
+  ["click", "鼠标点击"],
   ["voice", "语音输入"],
   ["approve", "同意审批"],
   ["reject", "拒绝审批"],
@@ -74,15 +75,21 @@ function ActionEditor({ action, config, profile, onChange }: { action: Action; c
   const pick = (type: Action["type"]) => {
     if (type === "keys") onChange({ type, keys: [] });
     else if (type === "text") onChange({ type, text: "" });
+    else if (type === "click") onChange({ type, button: "left" });
     else if (type === "switch_profile") onChange({ type, profile: (config.profiles.find((p) => p.id !== profile.id) ?? profile).id });
     else onChange({ type });
   };
   return (
     <>
       <select value={action.type} onChange={(e) => pick(e.target.value as Action["type"])}>
-        {TYPES.map(([t, name]) => <option key={t} value={t}>{name}</option>)}
+        {TYPES.filter(([t]) => t !== "switch_profile" || config.mode !== "mouse" || action.type === t).map(([t, name]) => <option key={t} value={t}>{name}</option>)}
       </select>
       {action.type === "keys" && <KeyRecorder keys={action.keys} onChange={(keys) => onChange({ type: "keys", keys })} />}
+      {action.type === "click" && (
+        <select aria-label="鼠标按键" value={action.button} onChange={(e) => onChange({ type: "click", button: e.target.value as MouseButton })}>
+          {Object.entries(CLICKS).map(([b, name]) => <option key={b} value={b}>{name}</option>)}
+        </select>
+      )}
       {action.type === "text" && (
         <textarea rows={3} value={action.text} placeholder="例如：继续" onChange={(e) => onChange({ type: "text", text: e.target.value })} />
       )}
