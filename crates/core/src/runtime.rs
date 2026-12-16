@@ -3,6 +3,7 @@ use crate::bridge::{Hub, Press};
 use crate::cards;
 use crate::config::{Action, Config, Control, Mode, Profile, Stick, StickMode, VoiceMode};
 use crate::engine::{hysteresis, stick_curve, Effect, Engine};
+use crate::focus;
 use crate::foreground::{self, Foreground};
 use crate::output::{Backend, Keyboard};
 use crate::voice::{self, Helper, HelperState, VoiceEvent};
@@ -10,7 +11,7 @@ use gilrs::ff::{BaseEffect, BaseEffectType, Effect as Rumble, EffectBuilder, Rep
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
 use serde::Serialize;
 use std::collections::BTreeSet;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -55,6 +56,8 @@ pub enum Command {
     LaunchVoice,
     Voice(Option<VoiceEvent>),
     Card(cards::Outcome),
+    /// The search for a text field is over.
+    Focused(Arc<AtomicBool>),
     Rumble,
     Quit,
 }
@@ -108,6 +111,10 @@ pub struct Mapper {
     mouse_rest: [(f32, f32); 2],
     /// Approval cards to answer, carried out on another thread because looking for the buttons takes a moment.
     card_presses: Vec<bool>,
+    /// The recording waits for a text field, until this time at the latest. The flag turns false when it no longer does.
+    focusing: Option<(Arc<AtomicBool>, u64)>,
+    /// Searches to start, also on another thread.
+    searches: Vec<Arc<AtomicBool>>,
     notices: Vec<String>,
     rumbles: Vec<(u16, u32)>,
 }
@@ -127,6 +134,8 @@ impl Mapper {
             scroll_rest: Default::default(),
             mouse_rest: Default::default(),
             card_presses: vec![],
+            focusing: None,
+            searches: vec![],
             notices: vec![],
             rumbles: vec![],
         };
@@ -245,6 +254,10 @@ impl Mapper {
         let mut out = vec![];
         self.engine.tick(now, self.config.hold_ms, &mut out);
         self.carry_out(out, now);
+        if self.focusing.as_ref().is_some_and(|(_, until)| now >= *until) {
+            self.stop_waiting();
+            self.record(true);
+        }
         for (_, code, next) in &mut self.repeating {
             if now >= *next {
                 *next = now + REPEAT_EVERY;
@@ -310,7 +323,7 @@ impl Mapper {
             }
             Action::Click { button } => self.keyboard.click(button, true),
             Action::Text { text } => self.keyboard.backend.text(&text),
-            Action::Voice => self.voice(true),
+            Action::Voice => self.voice(now),
             Action::Approve => self.answer(true),
             Action::Reject => self.answer(false),
             Action::SwitchProfile { profile } => {
@@ -331,7 +344,9 @@ impl Mapper {
                 self.keyboard.up(&keys);
             }
             Action::Click { button } => self.keyboard.click(button, false),
-            Action::Voice => self.voice(false),
+            // Released while still waiting: nothing has started.
+            Action::Voice if self.stop_waiting() => {}
+            Action::Voice => self.record(false),
             _ => {}
         }
     }
@@ -365,7 +380,30 @@ impl Mapper {
         self.rumble(0.8, 180);
     }
 
-    fn voice(&mut self, start: bool) {
+    fn voice(&mut self, now: u64) {
+        if !self.config.voice.focus_input {
+            return self.record(true);
+        }
+        self.stop_waiting();
+        let wanted = Arc::new(AtomicBool::new(true));
+        self.searches.push(wanted.clone());
+        self.focusing = Some((wanted, now + focus::MAX_WAIT_MS));
+    }
+
+    /// Returns whether the recording was still waiting for a text field.
+    fn stop_waiting(&mut self) -> bool {
+        self.focusing.take().inspect(|(wanted, _)| wanted.store(false, Relaxed)).is_some()
+    }
+
+    pub fn on_focused(&mut self, search: &Arc<AtomicBool>) {
+        // An earlier press may have left a search behind.
+        if self.focusing.as_ref().is_some_and(|(wanted, _)| Arc::ptr_eq(wanted, search)) {
+            self.stop_waiting();
+            self.record(true);
+        }
+    }
+
+    fn record(&mut self, start: bool) {
         if self.config.voice.mode == VoiceMode::Keys {
             let keys = self.config.voice.keys.clone();
             if start {
@@ -501,6 +539,7 @@ fn run(config: Config, hub: Arc<Hub>, helper: Helper, rx: Receiver<Command>, com
                     answering = false;
                     m.on_card(o);
                 }
+                Command::Focused(search) => m.on_focused(&search),
                 Command::Rumble => m.rumble(0.7, 160),
                 Command::Quit => break 'main,
             }
@@ -573,6 +612,9 @@ fn run(config: Config, hub: Arc<Hub>, helper: Helper, rx: Receiver<Command>, com
             if m.config.grok_bot && in_front == cards::GROK_BOT && before != in_front {
                 std::thread::spawn(cards::prepare);
             }
+            if m.config.voice.focus_input && m.config.uses_voice() && !in_front.is_empty() && before != in_front {
+                std::thread::spawn(focus::prepare);
+            }
             m.status.pads = g.gamepads().map(|(id, p)| Pad { id: id.into(), name: p.name().to_string() }).collect();
             m.status.toolbar = m.config.voice.mode == VoiceMode::Doubao && voice::toolbar_visible();
             m.status.helper = m.helper.state();
@@ -594,6 +636,13 @@ fn run(config: Config, hub: Arc<Hub>, helper: Helper, rx: Receiver<Command>, com
                 let commands = commands.clone();
                 std::thread::spawn(move || commands.send(Command::Card(cards::answer(cards::GROK_BOT, allow))));
             }
+        }
+        for wanted in std::mem::take(&mut m.searches) {
+            let commands = commands.clone();
+            std::thread::spawn(move || {
+                focus::focus_input(&wanted);
+                commands.send(Command::Focused(wanted));
+            });
         }
         for n in std::mem::take(&mut m.notices) {
             on_event(Event::Notice(n));
@@ -794,12 +843,64 @@ mod tests {
         assert!(log.take().is_empty());
     }
 
+    fn voice_keys(m: &mut Mapper, focus_input: bool) {
+        let mut c = m.config.clone();
+        c.voice.mode = VoiceMode::Keys;
+        c.voice.focus_input = focus_input;
+        m.set_config(c);
+    }
+
+    #[test]
+    fn voice_waits_for_the_text_field() {
+        let (mut m, log) = mapper();
+        voice_keys(&mut m, true);
+        m.button(Control::A, true, 0);
+        m.tick([0.0; 6], 300, 0.01);
+        let search = m.searches.pop().unwrap();
+        assert!(log.take().is_empty() && !m.status.talking);
+        m.on_focused(&search);
+        assert!(m.status.talking);
+        m.tick([0.0; 6], 5000, 0.01);
+        m.button(Control::A, false, 5100);
+        assert_eq!(log.take(), ["+AltRight", "-AltRight"]);
+    }
+
+    #[test]
+    fn voice_starts_anyway_when_the_search_takes_too_long() {
+        let (mut m, log) = mapper();
+        voice_keys(&mut m, true);
+        m.button(Control::A, true, 0);
+        m.tick([0.0; 6], 300, 0.01);
+        let search = m.searches.pop().unwrap();
+        m.tick([0.0; 6], 300 + focus::MAX_WAIT_MS, 0.01);
+        assert!(!search.load(Relaxed), "the focus must not move any more");
+        m.on_focused(&search);
+        assert_eq!(log.take(), ["+AltRight"]);
+    }
+
+    #[test]
+    fn releasing_or_pausing_before_the_field_is_found_records_nothing() {
+        let (mut m, log) = mapper();
+        voice_keys(&mut m, true);
+        m.button(Control::A, true, 0);
+        m.tick([0.0; 6], 300, 0.01);
+        m.button(Control::A, false, 310);
+        let old = m.searches.pop().unwrap();
+        m.button(Control::A, true, 400);
+        m.tick([0.0; 6], 700, 0.01);
+        let new = m.searches.pop().unwrap();
+        m.on_focused(&old);
+        assert!(!old.load(Relaxed) && new.load(Relaxed) && log.take().is_empty());
+        m.toggle_pause();
+        m.on_focused(&new);
+        m.tick([0.0; 6], 9000, 0.01);
+        assert!(!new.load(Relaxed) && log.take().is_empty());
+    }
+
     #[test]
     fn voice_by_shortcut_is_held() {
         let (mut m, log) = mapper();
-        let mut c = m.config.clone();
-        c.voice.mode = VoiceMode::Keys;
-        m.set_config(c);
+        voice_keys(&mut m, false);
         m.button(Control::A, true, 0);
         m.tick([0.0; 6], 300, 0.01);
         assert!(m.status.talking);

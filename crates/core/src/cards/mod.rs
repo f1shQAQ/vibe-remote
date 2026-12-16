@@ -3,9 +3,9 @@
 //! button is pressed. Verified against the labels of Grok Bot 1.11.3 in English and Chinese.
 
 #[cfg(not(any(windows, target_os = "macos")))]
-mod linux;
+pub(crate) mod linux;
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 #[cfg(windows)]
 mod windows;
 

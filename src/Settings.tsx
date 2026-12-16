@@ -82,6 +82,11 @@ export function Settings({ info, config, status, update, replace, report }: Prop
             <KeyRecorder keys={config.voice.keys} onChange={(keys) => set({ voice: { ...config.voice, keys } })} />
           </div>
         )}
+        <label className="check">
+          <input type="checkbox" checked={config.voice.focus_input} onChange={(e) => set({ voice: { ...config.voice, focus_input: e.target.checked } })} />
+          说话前自动选中输入框
+        </label>
+        <p className="note">没有选中任何输入框时，先选中当前窗口的主输入框，再开始录音。已经选中的输入框不会变。</p>
       </section>
       <section className="card">
         <h2>手柄</h2>

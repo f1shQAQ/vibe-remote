@@ -40,7 +40,7 @@ export interface Config {
   mouse: Profile;
   default_profile: string;
   profiles: Profile[];
-  voice: { mode: "doubao" | "keys"; keys: string[] };
+  voice: { mode: "doubao" | "keys"; keys: string[]; focus_input: boolean };
   hold_ms: number;
   double_ms: number;
   trigger_threshold: number;

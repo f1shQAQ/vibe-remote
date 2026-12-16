@@ -5,6 +5,7 @@ pub mod cards;
 pub mod config;
 pub mod dsh;
 pub mod engine;
+pub mod focus;
 pub mod foreground;
 pub mod integrations;
 pub mod keys;

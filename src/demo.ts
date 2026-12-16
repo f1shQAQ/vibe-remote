@@ -15,7 +15,7 @@ const mouse: Profile = {
   },
 };
 const config: Config = {
-  version: 3, mode: "agent", mouse, default_profile: "default", voice: { mode: "doubao", keys: ["AltRight"] },
+  version: 3, mode: "agent", mouse, default_profile: "default", voice: { mode: "doubao", keys: ["AltRight"], focus_input: true },
   hold_ms: 220, double_ms: 260, trigger_threshold: 0.35, deadzone: 0.18, rumble: true,
   approval_wait_secs: 45, approval_recent_minutes: 5, close_to_tray: true, grok_bot: true, antigravity_all_commands: false,
   profiles: [
