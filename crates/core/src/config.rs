@@ -156,11 +156,13 @@ pub enum VoiceMode {
 pub struct Voice {
     pub mode: VoiceMode,
     pub keys: Vec<String>,
+    /// Put the focus into the main text field first if it is not in one.
+    pub focus_input: bool,
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { mode: if cfg!(windows) { VoiceMode::Doubao } else { VoiceMode::Keys }, keys: vec!["AltRight".into()] }
+        Self { mode: if cfg!(windows) { VoiceMode::Doubao } else { VoiceMode::Keys }, keys: vec!["AltRight".into()], focus_input: true }
     }
 }
 
@@ -375,6 +377,7 @@ mod tests {
         let sparse = Config::parse(r#"{"version":1,"hold_ms":5}"#).unwrap();
         assert_eq!(sparse.hold_ms, 100);
         assert_eq!(sparse.profiles.len(), 1);
+        assert!(Config::parse(r#"{"version":3,"voice":{"mode":"keys","keys":["AltRight"]}}"#).unwrap().voice.focus_input);
     }
 
     #[test]

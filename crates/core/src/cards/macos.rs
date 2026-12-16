@@ -6,7 +6,7 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
-type Element = CFRetained<CFType>;
+pub(crate) type Element = CFRetained<CFType>;
 
 const MAX_TIME: Duration = Duration::from_secs(3);
 const SUCCESS: i32 = 0;
@@ -19,6 +19,7 @@ unsafe extern "C" {
     fn AXUIElementSetMessagingTimeout(element: &CFType, seconds: f32) -> i32;
     fn AXUIElementCopyAttributeValue(element: &CFType, name: &CFString, value: *mut *mut CFType) -> i32;
     fn AXUIElementSetAttributeValue(element: &CFType, name: &CFString, value: &CFType) -> i32;
+    fn AXUIElementIsAttributeSettable(element: &CFType, name: &CFString, settable: *mut u8) -> i32;
     fn AXUIElementPerformAction(element: &CFType, name: &CFString) -> i32;
     fn AXUIElementGetTypeID() -> usize;
     fn AXValueGetTypeID() -> usize;
@@ -33,7 +34,7 @@ unsafe extern "C" {
     fn CFArrayGetValueAtIndex(array: &CFType, index: isize) -> *mut CFType;
 }
 
-fn attribute(element: &CFType, name: &str) -> Option<Element> {
+pub(crate) fn attribute(element: &CFType, name: &str) -> Option<Element> {
     let mut value = std::ptr::null_mut();
     let result = unsafe { AXUIElementCopyAttributeValue(element, &CFString::from_str(name), &mut value) };
     let value = NonNull::new(value)?;
@@ -42,11 +43,11 @@ fn attribute(element: &CFType, name: &str) -> Option<Element> {
     (result == SUCCESS).then_some(value)
 }
 
-fn text(element: &CFType, name: &str) -> String {
+pub(crate) fn text(element: &CFType, name: &str) -> String {
     attribute(element, name).and_then(|v| v.downcast_ref::<CFString>().map(|s| s.to_string())).unwrap_or_default()
 }
 
-fn children(element: &CFType) -> Vec<Element> {
+pub(crate) fn children(element: &CFType) -> Vec<Element> {
     let Some(list) = attribute(element, "AXChildren") else { return vec![] };
     unsafe {
         if CFGetTypeID(&list) != CFArrayGetTypeID() {
@@ -67,7 +68,7 @@ fn pair(element: &CFType, name: &str, kind: u32) -> Option<[f64; 2]> {
 }
 
 /// Position and size.
-fn frame(element: &CFType) -> Option<[f64; 4]> {
+pub(crate) fn frame(element: &CFType) -> Option<[f64; 4]> {
     let ([x, y], [w, h]) = (pair(element, "AXPosition", POINT)?, pair(element, "AXSize", SIZE)?);
     Some([x, y, w, h])
 }
@@ -79,26 +80,36 @@ fn inside(window: [f64; 4], [x, y, w, h]: [f64; 4]) -> bool {
 }
 
 /// Grok Bot itself, if it is in front.
-fn application() -> Option<Element> {
+fn grok_bot() -> Option<Element> {
     let front = crate::foreground::current();
-    if front.app != GROK_BOT {
-        return None;
-    }
+    (front.app == GROK_BOT).then(|| application(front.pid)).flatten()
+}
+
+pub(crate) fn application(pid: u32) -> Option<Element> {
     unsafe {
-        let app = CFRetained::from_raw(NonNull::new(AXUIElementCreateApplication(front.pid as i32))?);
+        let app = CFRetained::from_raw(NonNull::new(AXUIElementCreateApplication(pid as i32))?);
         AXUIElementSetMessagingTimeout(&app, 1.0);
         Some(app)
     }
 }
 
+pub(crate) fn set_true(element: &CFType, name: &str) -> bool {
+    unsafe { AXUIElementSetAttributeValue(element, &CFString::from_str(name), CFBoolean::new(true).as_ref()) == SUCCESS }
+}
+
+pub(crate) fn settable(element: &CFType, name: &str) -> bool {
+    let mut yes = 0;
+    unsafe { AXUIElementIsAttributeSettable(element, &CFString::from_str(name), &mut yes) == SUCCESS && yes != 0 }
+}
+
 /// Electron only builds its accessibility tree when an assistive program asks for it this way.
-fn wake(app: &CFType) {
-    unsafe { AXUIElementSetAttributeValue(app, &CFString::from_str("AXManualAccessibility"), CFBoolean::new(true).as_ref()) };
+pub(crate) fn wake(app: &CFType) {
+    set_true(app, "AXManualAccessibility");
 }
 
 /// Building the tree takes a moment, so it is asked for as soon as Grok Bot comes to the front.
 pub fn prepare() {
-    if let Some(app) = application() {
+    if let Some(app) = grok_bot() {
         wake(&app);
     }
 }
@@ -132,7 +143,7 @@ fn buttons(app: &CFType) -> Option<Vec<(Kind, Element)>> {
 /// Answers the card in the window in front. Looks only once: a card that appears a moment after the press has not been
 /// read yet, and must not be answered by it.
 pub fn answer(_: &str, allow: bool) -> Outcome {
-    let Some(app) = application() else { return Outcome::NotInFront };
+    let Some(app) = grok_bot() else { return Outcome::NotInFront };
     wake(&app);
     let Some(buttons) = buttons(&app) else { return Outcome::Failed };
     let kinds: Vec<Kind> = buttons.iter().map(|(k, _)| *k).collect();

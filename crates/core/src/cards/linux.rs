@@ -6,38 +6,39 @@ use zbus::blocking::{connection::Builder, Connection};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
+const COMPONENT: &str = "org.a11y.atspi.Component";
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
 const MAX_TIME: Duration = Duration::from_secs(3);
 const CALL_TIME: Duration = Duration::from_secs(1);
 
 const ROLE_PUSH_BUTTON: u32 = 43;
 const STATE_ACTIVE: u32 = 1;
-const STATE_ENABLED: u32 = 8;
-const STATE_SENSITIVE: u32 = 24;
-const STATE_SHOWING: u32 = 25;
+pub(crate) const STATE_ENABLED: u32 = 8;
+pub(crate) const STATE_SENSITIVE: u32 = 24;
+pub(crate) const STATE_SHOWING: u32 = 25;
 
 /// The program's bus name and the object in it.
-type Node = (String, OwnedObjectPath);
+pub(crate) type Node = (String, OwnedObjectPath);
 
-struct Tree(Connection);
+pub(crate) struct Tree(Connection);
 
 impl Tree {
-    fn open() -> zbus::Result<Self> {
+    pub(crate) fn open() -> zbus::Result<Self> {
         let session = Builder::session()?.method_timeout(CALL_TIME).build()?;
         let reply = session.call_method(Some("org.a11y.Bus"), "/org/a11y/bus", Some("org.a11y.Bus"), "GetAddress", &())?;
         let address: String = reply.body().deserialize()?;
         Ok(Self(Builder::address(address.as_str())?.method_timeout(CALL_TIME).build()?))
     }
 
-    fn children(&self, (bus, path): &Node) -> zbus::Result<Vec<Node>> {
+    pub(crate) fn children(&self, (bus, path): &Node) -> zbus::Result<Vec<Node>> {
         self.0.call_method(Some(bus.as_str()), path.as_str(), Some(ACCESSIBLE), "GetChildren", &())?.body().deserialize()
     }
 
-    fn role(&self, (bus, path): &Node) -> zbus::Result<u32> {
+    pub(crate) fn role(&self, (bus, path): &Node) -> zbus::Result<u32> {
         self.0.call_method(Some(bus.as_str()), path.as_str(), Some(ACCESSIBLE), "GetRole", &())?.body().deserialize()
     }
 
-    fn states(&self, (bus, path): &Node) -> zbus::Result<Vec<u32>> {
+    pub(crate) fn states(&self, (bus, path): &Node) -> zbus::Result<Vec<u32>> {
         self.0.call_method(Some(bus.as_str()), path.as_str(), Some(ACCESSIBLE), "GetState", &())?.body().deserialize()
     }
 
@@ -48,11 +49,11 @@ impl Tree {
         Ok(String::try_from(value)?)
     }
 
-    /// The program's active window. `None` if another program is in front. One that does not answer is not in front.
-    fn active_window(&self, app: &str) -> zbus::Result<Option<Node>> {
+    /// The active window, provided that it belongs to a program with a suitable name. One that does not answer is not in front.
+    pub(crate) fn active_window(&self, suits: impl Fn(&str) -> bool) -> zbus::Result<Option<Node>> {
         let root = ("org.a11y.atspi.Registry".to_string(), OwnedObjectPath::try_from(ROOT)?);
         for program in self.children(&root)? {
-            if !self.name(&program).is_ok_and(|n| same_program(&n, app)) {
+            if !self.name(&program).is_ok_and(|n| suits(&n)) {
                 continue;
             }
             let windows = self.children(&program).unwrap_or_default();
@@ -85,18 +86,30 @@ impl Tree {
         Ok(found)
     }
 
+    /// Left, top, width and height within the window.
+    pub(crate) fn place(&self, (bus, path): &Node) -> zbus::Result<[f64; 4]> {
+        const IN_WINDOW: u32 = 1;
+        let reply = self.0.call_method(Some(bus.as_str()), path.as_str(), Some(COMPONENT), "GetExtents", &IN_WINDOW)?;
+        let (x, y, w, h): (i32, i32, i32, i32) = reply.body().deserialize()?;
+        Ok([x, y, w, h].map(f64::from))
+    }
+
+    pub(crate) fn grab_focus(&self, (bus, path): &Node) -> zbus::Result<bool> {
+        self.0.call_method(Some(bus.as_str()), path.as_str(), Some(COMPONENT), "GrabFocus", &())?.body().deserialize()
+    }
+
     fn press(&self, (bus, path): &Node) -> zbus::Result<bool> {
         self.0.call_method(Some(bus.as_str()), path.as_str(), Some("org.a11y.atspi.Action"), "DoAction", &0i32)?.body().deserialize()
     }
 }
 
 /// States come as a bit set in two halves.
-fn has(states: &[u32], state: u32) -> bool {
+pub(crate) fn has(states: &[u32], state: u32) -> bool {
     states.get(state as usize / 32).is_some_and(|s| s & (1 << (state % 32)) != 0)
 }
 
 /// Packages may name the program "grok-bot".
-fn same_program(name: &str, app: &str) -> bool {
+pub(crate) fn same_program(name: &str, app: &str) -> bool {
     name.trim().to_lowercase().replace(['-', '_'], " ") == app
 }
 
@@ -108,7 +121,7 @@ pub fn prepare() {}
 pub fn answer(app: &str, allow: bool) -> Outcome {
     // Without AT-SPI nothing is known about the program in front, and the press was most likely not meant for a card.
     let Ok(tree) = Tree::open() else { return Outcome::NotInFront };
-    let Ok(Some(window)) = tree.active_window(app) else { return Outcome::NotInFront };
+    let Ok(Some(window)) = tree.active_window(|name| same_program(name, app)) else { return Outcome::NotInFront };
     let Ok(buttons) = tree.buttons(window) else { return Outcome::Failed };
     let kinds: Vec<Kind> = buttons.iter().map(|(k, _)| *k).collect();
     match choose(&kinds, allow) {
