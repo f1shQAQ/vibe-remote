@@ -5,7 +5,7 @@
 | 系统 | 状态 |
 | --- | --- |
 | Windows 10 / 11 | 已实测，Xbox 协议手柄 |
-| macOS | 代码已写，尚未实测 |
+| macOS | 已在真机上试用，可以使用 |
 | Linux | 代码已写，尚未实测；Wayland 下模拟键盘和按软件切换配置受限 |
 
 ## 默认键位
@@ -67,7 +67,7 @@
 
 ## macOS
 
-安装包由 GitHub Actions 构建，分 Apple 芯片（aarch64）和 Intel（x64）两种，还没有在真实的 Mac 上试用过。安装包没有经过 Apple 公证，第一次打开如果被拦下，请到“系统设置 → 隐私与安全性”里点“仍要打开”。自己构建：
+安装包由 GitHub Actions 构建，分 Apple 芯片（aarch64）和 Intel（x64）两种。安装包没有经过 Apple 公证，第一次打开如果被拦下，请到“系统设置 → 隐私与安全性”里点“仍要打开”。自己构建：
 
 ```sh
 xcode-select --install
