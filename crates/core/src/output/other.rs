@@ -1,6 +1,7 @@
 use super::Backend;
+use crate::config::MouseButton;
 use crate::keys::Key;
-use enigo::{Axis, Coordinate, Direction, Keyboard, Mouse, Settings};
+use enigo::{Axis, Button, Coordinate, Direction, Keyboard, Mouse, Settings};
 
 pub struct Enigo {
     enigo: enigo::Enigo,
@@ -43,5 +44,14 @@ impl Backend for Enigo {
 
     fn move_mouse(&mut self, x: i32, y: i32) {
         let _ = self.enigo.move_mouse(x, y, Coordinate::Rel);
+    }
+
+    fn button(&mut self, button: MouseButton, down: bool) {
+        let button = match button {
+            MouseButton::Left => Button::Left,
+            MouseButton::Right => Button::Right,
+            MouseButton::Middle => Button::Middle,
+        };
+        let _ = self.enigo.button(button, if down { Direction::Press } else { Direction::Release });
     }
 }

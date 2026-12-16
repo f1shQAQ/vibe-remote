@@ -3,6 +3,7 @@ pub mod antigravity;
 pub mod bridge;
 pub mod cards;
 pub mod config;
+pub mod dsh;
 pub mod engine;
 pub mod foreground;
 pub mod integrations;

@@ -1,7 +1,7 @@
 //! The pad loop: reads the pad, runs the mapping and carries out the actions.
 use crate::bridge::{Hub, Press};
 use crate::cards;
-use crate::config::{Action, Config, Control, Profile, Stick, StickMode, VoiceMode};
+use crate::config::{Action, Config, Control, Mode, Profile, Stick, StickMode, VoiceMode};
 use crate::engine::{hysteresis, stick_curve, Effect, Engine};
 use crate::foreground::{self, Foreground};
 use crate::output::{Backend, Keyboard};
@@ -102,6 +102,7 @@ pub struct Mapper {
     hub: Arc<Hub>,
     helper: Helper,
     foreground: Foreground,
+    own_window: bool,
     repeating: Vec<(Control, String, u64)>,
     scroll_rest: [(f32, f32); 2],
     mouse_rest: [(f32, f32); 2],
@@ -121,6 +122,7 @@ impl Mapper {
             hub,
             helper,
             foreground: Foreground::default(),
+            own_window: false,
             repeating: vec![],
             scroll_rest: Default::default(),
             mouse_rest: Default::default(),
@@ -135,10 +137,11 @@ impl Mapper {
     pub fn set_config(&mut self, config: Config) {
         self.hub.wait_secs.store(config.approval_wait_secs, Relaxed);
         // A voice key held under the old settings would not be released under the new ones.
-        if self.config.voice != config.voice {
+        if self.config.voice != config.voice || self.config.mode != config.mode {
             self.release_all();
         }
         self.config = config;
+        self.refresh_preview();
         self.refresh_profile();
     }
 
@@ -158,13 +161,22 @@ impl Mapper {
         self.refresh_profile();
     }
 
-    pub fn set_foreground(&mut self, f: Foreground) {
-        let preview = f.pid == std::process::id();
+    /// A mouse has to work in our own window too, or the pad could not even switch the mode back.
+    fn refresh_preview(&mut self) {
+        let preview = self.own_window && self.config.mode != Mode::Mouse;
         if preview && !self.status.preview {
             self.release_all();
         }
         self.status.preview = preview;
-        if !preview && !f.app.is_empty() {
+    }
+
+    pub fn set_foreground(&mut self, f: Foreground) {
+        self.own_window = f.pid == std::process::id();
+        self.refresh_preview();
+        if self.own_window {
+            return;
+        }
+        if !f.app.is_empty() {
             // Keep the last real program while our own window is in front, so the UI can offer it.
             self.status.app = f.app.clone();
             self.foreground = f;
@@ -296,6 +308,7 @@ impl Mapper {
                     self.repeating.push((c, k.clone(), now + REPEAT_AFTER));
                 }
             }
+            Action::Click { button } => self.keyboard.click(button, true),
             Action::Text { text } => self.keyboard.backend.text(&text),
             Action::Voice => self.voice(true),
             Action::Approve => self.answer(true),
@@ -317,6 +330,7 @@ impl Mapper {
                 self.repeating.retain(|(r, ..)| *r != c);
                 self.keyboard.up(&keys);
             }
+            Action::Click { button } => self.keyboard.click(button, false),
             Action::Voice => self.voice(false),
             _ => {}
         }
@@ -330,7 +344,7 @@ impl Mapper {
             Press::Free => {
                 let p = self.profile();
                 let keys = if allow { p.approve_keys.clone() } else { p.reject_keys.clone() };
-                if keys.is_empty() && self.config.grok_bot && self.foreground.app == cards::GROK_BOT {
+                if keys.is_empty() && self.config.grok_bot && cards::may_be_in_front(&self.foreground.app) {
                     self.card_presses.push(allow);
                 }
                 self.keyboard.down(&keys);
@@ -342,6 +356,7 @@ impl Mapper {
     pub fn on_card(&mut self, outcome: cards::Outcome) {
         let notice = match outcome {
             cards::Outcome::Pressed => return self.rumble(0.4, 80),
+            cards::Outcome::NotInFront => return,
             cards::Outcome::NoCard => "没有在 Grok Bot 里看到等待审批的卡片",
             cards::Outcome::Several => "屏幕上有多张审批卡片，请用鼠标选择",
             cards::Outcome::Failed => "没能按到 Grok Bot 的按钮，请用鼠标点击",
@@ -554,7 +569,7 @@ fn run(config: Config, hub: Arc<Hub>, helper: Helper, rx: Receiver<Command>, com
             last_slow = Some(Instant::now());
             let before = std::mem::take(&mut in_front);
             m.set_foreground(foreground::current());
-            in_front = if m.status.preview { String::new() } else { m.foreground.app.clone() };
+            in_front = if m.own_window { String::new() } else { m.foreground.app.clone() };
             if m.config.grok_bot && in_front == cards::GROK_BOT && before != in_front {
                 std::thread::spawn(cards::prepare);
             }
@@ -721,6 +736,62 @@ mod tests {
         m.tick([0.0, 0.0, -0.9, 0.0, 0.0, 0.0], 200, 0.01);
         m.tick([0.0; 6], 210, 0.01);
         assert_eq!(log.take(), ["+KeyQ", "-KeyQ"]);
+    }
+
+    fn mouse_mode(m: &mut Mapper) {
+        let mut c = m.config.clone();
+        c.mode = Mode::Mouse;
+        m.set_config(c);
+    }
+
+    #[test]
+    fn mouse_mode_moves_scrolls_and_drags() {
+        let (mut m, log) = mapper();
+        mouse_mode(&mut m);
+        other_app(&mut m, "codex");
+        m.tick([1.0, 1.0, 0.0, 0.0, 0.0, 0.0], 0, 0.01);
+        assert_eq!(log.take(), ["move 14 -14"]);
+        m.button(Control::A, true, 10);
+        m.tick([1.0, 0.0, 0.0, 0.0, 0.0, 0.0], 20, 0.01);
+        m.button(Control::A, false, 30);
+        assert_eq!(log.take(), ["+Left", "move 14 0", "-Left"]);
+        m.tick([0.0, 0.0, 0.0, -1.0, 0.0, 0.0], 40, 0.01);
+        assert_eq!(log.take(), ["scroll 0 -30"]);
+        m.tick([0.0, 0.0, 0.0, 0.0, 0.0, 1.0], 50, 0.01);
+        m.tick([0.0; 6], 60, 0.01);
+        assert_eq!(log.take(), ["+Left", "-Left"]);
+    }
+
+    #[test]
+    fn mouse_mode_works_in_our_own_window() {
+        let (mut m, log) = mapper();
+        let own = Foreground { app: "vibe-remote".into(), pid: std::process::id() };
+        m.set_foreground(own.clone());
+        assert!(m.status.preview);
+        mouse_mode(&mut m);
+        assert!(!m.status.preview);
+        m.button(Control::B, true, 0);
+        m.button(Control::B, false, 10);
+        assert_eq!(log.take(), ["+Right", "-Right"]);
+        // Back to agent mode by clicking in the window: the button that did it must not stay down.
+        m.button(Control::A, true, 20);
+        let mut c = m.config.clone();
+        c.mode = Mode::Agent;
+        m.set_config(c);
+        assert_eq!(log.take(), ["+Left", "-Left"]);
+        assert!(m.status.preview);
+    }
+
+    #[test]
+    fn pausing_lets_go_of_a_drag() {
+        let (mut m, log) = mapper();
+        mouse_mode(&mut m);
+        m.button(Control::A, true, 0);
+        m.toggle_pause();
+        assert_eq!(log.take(), ["+Left", "-Left"]);
+        m.button(Control::A, false, 10);
+        m.tick([1.0, 0.0, 0.0, 0.0, 0.0, 0.0], 20, 0.01);
+        assert!(log.take().is_empty());
     }
 
     #[test]

@@ -6,7 +6,7 @@ h2 { font-size: 15px; font-weight: 650; }
 h3 { font-size: 12.5px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
 input:not([type]), select, textarea { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
 textarea { resize: vertical; }
-input[type="range"], input[type="checkbox"] { accent-color: var(--accent); }
+input[type="range"], input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 input[type="range"] { width: 100%; }
 .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .danger { color: var(--bad); }
@@ -73,6 +73,10 @@ main { overflow: auto; min-height: 0; }
 .field > span { color: var(--muted); font-size: 13px; }
 .field form { display: flex; gap: 6px; }
 .field form button { flex: none; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.modes label { display: grid; grid-template-columns: auto 1fr; gap: 4px 9px; align-items: center; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
+.modes label.current { border-color: var(--accent); }
+.modes span { grid-column: 2; color: var(--muted); font-size: 13px; }
 .check { display: flex; align-items: center; gap: 9px; }
 .directions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .chips, .actions { display: flex; flex-wrap: wrap; gap: 6px; }

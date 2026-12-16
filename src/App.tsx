@@ -77,6 +77,7 @@ export function App() {
         </nav>
         <div className="state">
           <span className={pad ? "dot good" : "dot"}>{pad ? "手柄已连接" : "没有检测到手柄"}</span>
+          {config.mode === "mouse" && <span className="dot good">鼠标模式</span>}
           {config.voice.mode === "doubao" && <VoiceState status={status} />}
           <button type="button" className={status.paused ? "primary" : ""} onClick={() => api.togglePause()}>{status.paused ? "恢复映射" : "暂停映射"}</button>
         </div>
@@ -101,8 +102,9 @@ function VoiceState({ status }: { status: Status }) {
 function Mapping({ config, status, update }: { config: Config; status: Status; update: (c: Config) => void }) {
   const [profileId, setProfileId] = useState(status.profile);
   const [target, setTarget] = useState<Target>("a");
-  const profile = config.profiles.find((p) => p.id === profileId) ?? config.profiles[0];
-  const change = (p: Profile) => update({ ...config, profiles: config.profiles.map((x) => (x.id === p.id ? p : x)) });
+  const mouse = config.mode === "mouse";
+  const profile = mouse ? config.mouse : config.profiles.find((p) => p.id === profileId) ?? config.profiles[0];
+  const change = (p: Profile) => update(mouse ? { ...config, mouse: p } : { ...config, profiles: config.profiles.map((x) => (x.id === p.id ? p : x)) });
 
   // Pressing a button on the pad selects it here.
   const before = useRef<Control[]>(status.pressed);
@@ -125,16 +127,16 @@ function Mapping({ config, status, update }: { config: Config; status: Status; u
   return (
     <div className="mapping">
       <div className="left">
-        <div className="profiles" role="tablist">
+        {mouse ? <p className="note">正在使用鼠标模式，所有软件共用这一套键位。想改回 Agent 模式的键位，请先在“设置”里切换。</p> : <div className="profiles" role="tablist">
           {config.profiles.map((p) => (
             <button type="button" role="tab" key={p.id} aria-selected={p.id === profile.id} onClick={() => setProfileId(p.id)}>
               {p.name}{p.id === status.profile && <small>使用中</small>}
             </button>
           ))}
           <button type="button" className="quiet" onClick={add}>复制一份</button>
-        </div>
+        </div>}
         <Controller status={status} selected={target} bound={bound} onSelect={setTarget} />
-        <p className="note center">按一下手柄上的键，或在图上点它，就能修改。这个窗口在前台时，手柄只显示按键，不会触发动作。</p>
+        <p className="note center">{mouse ? "在图上点一个键就能修改。鼠标模式下，手柄在这个窗口里也是鼠标。" : "按一下手柄上的键，或在图上点它，就能修改。这个窗口在前台时，手柄只显示按键，不会触发动作。"}</p>
         <div className="overview">
           {GROUPS.map((g) => (
             <div key={g.name}>
@@ -158,7 +160,7 @@ function Mapping({ config, status, update }: { config: Config; status: Status; u
       </div>
       <aside>
         <Editor target={target} config={config} profile={profile} onChange={change} onSelect={setTarget} />
-        <ProfileEditor config={config} profile={profile} status={status} update={update} change={change} onRemoved={() => setProfileId(config.default_profile)} />
+        {!mouse && <ProfileEditor config={config} profile={profile} status={status} update={update} change={change} onRemoved={() => setProfileId(config.default_profile)} />}
       </aside>
     </div>
   );

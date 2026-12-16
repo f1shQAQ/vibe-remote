@@ -1,11 +1,21 @@
 // Sample data for working on the UI in a browser. Not part of the packaged app.
-import type { AgentInfo, Binding, Config, Control, Snapshot } from "./types";
+import type { AgentInfo, Binding, Config, Control, Profile, Snapshot } from "./types";
 
 const none = { type: "none" } as const;
 const press = (a: Binding["press"]): Binding => ({ press: a, hold: none, double: none });
 const keys = (...k: string[]) => press({ type: "keys", keys: k });
+const click = (button: "left" | "right" | "middle") => press({ type: "click", button });
+const mouse: Profile = {
+  id: "mouse-mode", name: "鼠标模式", apps: [], approve_keys: [], reject_keys: [],
+  left_stick: { mode: "mouse", speed: 1, invert: false }, right_stick: { mode: "scroll", speed: 1, invert: false },
+  bindings: {
+    a: click("left"), rt: click("left"), b: click("right"), ls_click: click("middle"), y: press({ type: "approve" }), x: press({ type: "reject" }),
+    lt: { press: none, hold: { type: "voice" }, double: none }, lb: keys("ShiftLeft", "Tab"), rb: keys("Tab"), start: keys("Enter"), back: keys("Escape"),
+    dpad_up: keys("ArrowUp"), dpad_down: keys("ArrowDown"), dpad_left: keys("ArrowLeft"), dpad_right: keys("ArrowRight"), rs_click: press({ type: "toggle_pause" }),
+  },
+};
 const config: Config = {
-  version: 2, default_profile: "default", voice: { mode: "doubao", keys: ["AltRight"] },
+  version: 3, mode: "agent", mouse, default_profile: "default", voice: { mode: "doubao", keys: ["AltRight"] },
   hold_ms: 220, double_ms: 260, trigger_threshold: 0.35, deadzone: 0.18, rumble: true,
   approval_wait_secs: 45, approval_recent_minutes: 5, close_to_tray: true, grok_bot: true, antigravity_all_commands: false,
   profiles: [
@@ -22,7 +32,7 @@ const config: Config = {
   ],
 };
 const snapshot: Snapshot = {
-  config, warning: null, autostart: false, platform: "windows", version: "0.2.1",
+  config, warning: null, autostart: false, platform: "windows", version: "0.3.0",
   approval: { id: 1, agent: "Claude", project: "vibe-remote", title: "运行命令", detail: "pnpm test && cargo test -p vibe-remote-core", truncated: false, more: 1 },
   status: { pads: [{ id: 0, name: "Xbox Controller" }], pad: 0, chosen_pad: null, pressed: [], axes: [0, 0, 0, 0, 0, 0], paused: false, preview: true, profile: "default", forced_profile: null, app: "codex", helper: "ready", toolbar: true, talking: false },
 };
@@ -30,6 +40,7 @@ let agents: AgentInfo[] = [
   { agent: "claude", file: "C:\\Users\\me\\.claude\\settings.json", connected: true, outdated: false, preview: '{\n  "hooks": { "PermissionRequest": [] }\n}', error: null },
   { agent: "codex", file: "C:\\Users\\me\\.codex\\hooks.json", connected: false, outdated: false, preview: '{\n  "hooks": { "PermissionRequest": [] }\n}', error: null },
   { agent: "antigravity", file: "C:\\Users\\me\\.gemini\\config\\hooks.json", connected: true, outdated: false, preview: "{}", error: null },
+  { agent: "dsh", file: "C:\\Users\\me\\.dsh\\cordis.patch.yml", connected: false, outdated: false, preview: "- insert:\n    - id: vibe-remote-approval\n      name: './vibe-remote/approval.mjs'\n", error: null },
 ];
 const handlers = new Map<string, Set<(p: unknown) => void>>();
 const emit = (event: string, payload: unknown) => handlers.get(event)?.forEach((h) => h(payload));

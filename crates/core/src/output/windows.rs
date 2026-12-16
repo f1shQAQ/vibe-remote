@@ -1,6 +1,8 @@
 use super::Backend;
+use crate::config::MouseButton;
 use crate::keys::Key;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
 
 pub struct Windows;
 
@@ -57,5 +59,24 @@ impl Backend for Windows {
 
     fn move_mouse(&mut self, x: i32, y: i32) {
         send(&[mouse(x, y, 0, MOUSEEVENTF_MOVE)]);
+    }
+
+    fn button(&mut self, button: MouseButton, down: bool) {
+        // Injected buttons are physical ones, so a left-handed setup would swap them.
+        let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+        let button = match button {
+            MouseButton::Left if swapped => MouseButton::Right,
+            MouseButton::Right if swapped => MouseButton::Left,
+            b => b,
+        };
+        let flags = match (button, down) {
+            (MouseButton::Left, true) => MOUSEEVENTF_LEFTDOWN,
+            (MouseButton::Left, false) => MOUSEEVENTF_LEFTUP,
+            (MouseButton::Right, true) => MOUSEEVENTF_RIGHTDOWN,
+            (MouseButton::Right, false) => MOUSEEVENTF_RIGHTUP,
+            (MouseButton::Middle, true) => MOUSEEVENTF_MIDDLEDOWN,
+            (MouseButton::Middle, false) => MOUSEEVENTF_MIDDLEUP,
+        };
+        send(&[mouse(0, 0, 0, flags)]);
     }
 }

@@ -8,7 +8,7 @@
 | macOS | 已在真机上试用，可以使用 |
 | Linux | 代码已写，尚未实测；Wayland 下模拟键盘和按软件切换配置受限 |
 
-## 默认键位
+## 默认键位（Agent 模式）
 
 | 手柄 | 动作 |
 | --- | --- |
@@ -22,6 +22,22 @@
 | 按下右摇杆 | 暂停或恢复映射 |
 
 每个键可以分别设置“按下”“按住”“双击”，也可以给不同软件设置不同的配置，切换软件时自动生效。
+
+## 鼠标模式
+
+在“设置 → 手柄模式”里选“鼠标模式”，整个手柄就是一只鼠标，在所有软件里用法都一样。上面的键位会保留，切回“Agent 模式”就恢复。
+
+| 手柄 | 动作 |
+| --- | --- |
+| 左摇杆 / 右摇杆 | 移动指针 / 滚动 |
+| A、RT | 左键，按住可以拖动 |
+| B | 右键 |
+| 按下左摇杆 | 中键 |
+| Y / X | 同意 / 拒绝审批 |
+| 按住 LT | 语音输入 |
+| 十字键、LB、RB、Start、Back、按下右摇杆 | 和默认键位相同 |
+
+指针和滚动的速度在设置里调，按键可以在“键位”页修改。Agent 模式的按键也能设成“鼠标点击”。
 
 ## 语音输入（Windows + 豆包输入法）
 
@@ -41,9 +57,10 @@
 | Claude Code、Claude 桌面端 | 官方 hook `PermissionRequest` | 不用 | Windows、macOS、Linux |
 | Codex | 官方 hook `PermissionRequest` | 不用 | Windows、macOS、Linux |
 | Google Antigravity | 官方 hook `PreToolUse` | 不用 | Windows、macOS、Linux |
-| Grok Bot | 按审批卡片上的按钮 | 要 | 只有 Windows |
+| DeepSeek Harness（`dsh`） | 原生插件，事件 `approval/request` | 不用 | Windows、macOS、Linux |
+| Grok Bot | 按审批卡片上的按钮 | 要 | Windows、macOS、Linux（后两个尚未实测） |
 
-前三种在“Agent 审批”页点“接入”。它们请求权限时，屏幕右上角会显示完整内容，按手柄就能答复。
+前四种在“Agent 审批”页点“接入”。它们请求权限时，屏幕右上角会显示完整内容，按手柄就能答复。
 
 - 软件没运行、手柄没连接、映射已暂停、最近没碰过手柄或等待超时，都会回到 Agent 自己的确认界面，**不会自动同意**。
 - 接入只会在 Agent 的设置文件里增加一项，并留下备份；可以随时移除。Windows 上卸载软件时会自动移除，macOS 和 Linux 请先在软件里移除再删除。
@@ -51,7 +68,12 @@
 
 **Antigravity** 每次使用工具前都会触发 hook，所以只把它通常会询问的操作发到手柄：在沙盒外运行命令、读写项目外的文件、使用 MCP 工具。它的“始终允许”列表和禁止规则照样有效。没有系统沙盒时（Windows 11 24H2 以前），每条命令都会发到手柄。访问网页的确认还是在 Antigravity 里点。
 
+**DeepSeek Harness** 的 Claude Code 兼容桥不支持由 hook 放行，所以用的是它的原生插件。接入时会在 `~/.dsh/cordis.patch.yml` 末尾加一小段，并把插件放到 `~/.dsh/vibe-remote/`，对所有 profile 生效；正在运行的 DSH 可能要重启。只有 DSH 自己要询问的操作才会发到手柄，看不到具体内容的请求留给它自己的界面。依据 DSH 0.3.0-rc.3 的接口编写，还没有和真实的 DSH 会话一起测试；它仍是预览版，以后可能需要重新适配。
+
 **Grok Bot** 没有开放审批接口。它在前台时，手柄通过系统的无障碍接口按下卡片上的“允许一次 / 允许”或“拒绝 / 跳过 / 暂不”，不会按“始终允许”。同时有多张卡片时不会动手，购买、发送之类文字不同的卡片也需要自己点。按钮文字依据 Grok Bot 1.11.3 的中文和英文界面。
+
+- macOS：用的是“辅助功能”权限，和模拟按键是同一项。
+- Linux：通过 AT-SPI，X11 和 Wayland 都可以。如果提示没有看到卡片，请给 Grok Bot 加上启动参数 `--force-renderer-accessibility`。
 
 其他 Agent 可以使用[本地审批接口](docs/local-api.md)。
 
@@ -78,7 +100,7 @@ pnpm tauri build --bundles app,dmg
 
 - 第一次启动后，在“系统设置 → 隐私与安全性 → 辅助功能”里允许 VibeRemote，否则不能模拟按键。重新构建后可能要再允许一次。
 - 语音默认是按住右 Option。请把输入法的语音快捷键设成一样的。
-- 没有手柄震动，也不能答复 Grok Bot 的卡片。
+- 没有手柄震动。
 
 ## 开发
 
@@ -92,7 +114,7 @@ pnpm test && cargo test --workspace # 测试
 pnpm tauri build                    # 打包
 ```
 
-推送和版本号一致的标签（例如 `v0.2.1`）后，GitHub Actions 会打包 Windows、Linux 和两种 macOS 版本，并上传到 Release。
+推送和版本号一致的标签（例如 `v0.3.0`）后，GitHub Actions 会打包 Windows、Linux 和两种 macOS 版本，并上传到 Release。
 
 - `crates/core`：手柄读取、映射、键鼠输出、语音、审批，不依赖界面
 - `src-tauri`：桌面程序，以及审批和语音两个小程序

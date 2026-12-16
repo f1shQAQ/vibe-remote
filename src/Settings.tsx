@@ -3,6 +3,11 @@ import { api } from "./api";
 import { KeyRecorder } from "./Editor";
 import type { Config, Snapshot, Status } from "./types";
 
+const MODES: [Config["mode"], string, string][] = [
+  ["agent", "Agent 模式", "按键对应快捷键、语音和审批，可以按软件切换配置。"],
+  ["mouse", "鼠标模式", "整个手柄当作一只鼠标，控制整个电脑屏幕。"],
+];
+
 interface Props {
   info: Snapshot;
   config: Config;
@@ -24,9 +29,40 @@ export function Settings({ info, config, status, update, replace, report }: Prop
       <input type="range" min={min} max={max} step={step} value={config[key]} onChange={(e) => set({ [key]: Number(e.target.value) })} />
     </label>
   );
+  // The speed belongs to whichever stick does the job.
+  const speed = (label: string, mode: "mouse" | "scroll") => {
+    const side = (["left_stick", "right_stick"] as const).find((s) => config.mouse[s].mode === mode);
+    if (!side) return null;
+    const stick = config.mouse[side];
+    return (
+      <label className="field">
+        <span>{label} {stick.speed.toFixed(1)} 倍</span>
+        <input type="range" min={0.2} max={3} step={0.1} value={stick.speed} onChange={(e) => set({ mouse: { ...config.mouse, [side]: { ...stick, speed: Number(e.target.value) } } })} />
+      </label>
+    );
+  };
   return (
     <div className="page">
       <h1>设置</h1>
+      <section className="card">
+        <h2>手柄模式</h2>
+        <div className="modes" role="radiogroup" aria-label="手柄模式">
+          {MODES.map(([mode, name, text]) => (
+            <label key={mode} className={config.mode === mode ? "current" : undefined}>
+              <input type="radio" name="mode" checked={config.mode === mode} onChange={() => set({ mode })} />
+              <b>{name}</b>
+              <span>{text}</span>
+            </label>
+          ))}
+        </div>
+        {config.mode === "mouse" && (
+          <>
+            {speed("指针速度", "mouse")}
+            {speed("滚动速度", "scroll")}
+            <p className="note">左摇杆移动指针，右摇杆滚动。A 或 RT 是左键，按住不放可以拖动；B 是右键，按下左摇杆是中键。有 Agent 审批时按 Y 同意、X 拒绝。这些键都可以在“键位”页修改。鼠标模式在所有软件里都一样，包括这个窗口，所以用手柄就能切换回来。</p>
+          </>
+        )}
+      </section>
       <section className="card">
         <h2>语音输入</h2>
         {windows && (

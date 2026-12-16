@@ -3,10 +3,13 @@ export type Control =
   | "dpad_up" | "dpad_down" | "dpad_left" | "dpad_right"
   | "ls_up" | "ls_down" | "ls_left" | "ls_right" | "rs_up" | "rs_down" | "rs_left" | "rs_right";
 
+export type MouseButton = "left" | "right" | "middle";
+
 export type Action =
   | { type: "none" }
   | { type: "keys"; keys: string[] }
   | { type: "text"; text: string }
+  | { type: "click"; button: MouseButton }
   | { type: "voice" }
   | { type: "approve" }
   | { type: "reject" }
@@ -32,6 +35,9 @@ export interface Profile {
 
 export interface Config {
   version: number;
+  mode: "agent" | "mouse";
+  /** The only profile used in mouse mode. */
+  mouse: Profile;
   default_profile: string;
   profiles: Profile[];
   voice: { mode: "doubao" | "keys"; keys: string[] };
@@ -76,7 +82,7 @@ export interface Snapshot {
 }
 
 export interface AgentInfo {
-  agent: "claude" | "codex" | "antigravity";
+  agent: "claude" | "codex" | "antigravity" | "dsh";
   file: string;
   connected: boolean;
   outdated: boolean;

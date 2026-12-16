@@ -38,7 +38,11 @@ enigo = { version = "0.6", default-features = false, features = ["x11rb"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSRunningApplication", "NSWorkspace", "libc"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFNumber", "CFString"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+
+[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+zbus = "5"
 
 [dev-dependencies]
 tempfile = "3"

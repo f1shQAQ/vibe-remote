@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// 2: closing the window keeps the app in the tray by default.
-pub const VERSION: u32 = 2;
+/// 2: closing the window keeps the app in the tray by default. 3: mouse mode.
+pub const VERSION: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,6 +34,14 @@ pub enum Control {
     RsRight,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {
@@ -45,6 +53,10 @@ pub enum Action {
     },
     Text {
         text: String,
+    },
+    /// A mouse button, held for as long as the pad button is held.
+    Click {
+        button: MouseButton,
     },
     Voice,
     Approve,
@@ -120,6 +132,16 @@ pub struct Profile {
     pub reject_keys: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// Control agents, with profiles per program.
+    #[default]
+    Agent,
+    /// The pad is a mouse, the same everywhere.
+    Mouse,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VoiceMode {
@@ -146,6 +168,9 @@ impl Default for Voice {
 #[serde(default)]
 pub struct Config {
     pub version: u32,
+    pub mode: Mode,
+    /// The only profile used in mouse mode. Its id, name and programs mean nothing.
+    pub mouse: Profile,
     pub default_profile: String,
     pub profiles: Vec<Profile>,
     pub voice: Voice,
@@ -170,6 +195,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             version: VERSION,
+            mode: Mode::Agent,
+            mouse: mouse_profile(),
             default_profile: "default".into(),
             profiles: vec![default_profile()],
             voice: Voice::default(),
@@ -214,6 +241,28 @@ pub fn default_profile() -> Profile {
     }
 }
 
+/// Never the id of an ordinary profile.
+pub const MOUSE_PROFILE: &str = "mouse-mode";
+
+pub fn mouse_profile() -> Profile {
+    use Control::*;
+    let press = |a: Action| Binding { press: a, ..Default::default() };
+    let click = |button| press(Action::Click { button });
+    let mut p = default_profile();
+    p.id = MOUSE_PROFILE.into();
+    p.name = "鼠标模式".into();
+    p.left_stick.mode = StickMode::Mouse;
+    p.right_stick.mode = StickMode::Scroll;
+    p.bindings.extend([
+        (A, click(MouseButton::Left)),
+        (Rt, click(MouseButton::Left)),
+        (B, click(MouseButton::Right)),
+        (LsClick, click(MouseButton::Middle)),
+        (Lt, Binding { hold: Action::Voice, ..Default::default() }),
+    ]);
+    p
+}
+
 impl Config {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut config: Config = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("配置格式不正确：{e}"))?;
@@ -240,7 +289,10 @@ impl Config {
         if self.profiles.is_empty() {
             self.profiles.push(default_profile());
         }
-        let mut seen = std::collections::HashSet::new();
+        self.mouse.id = MOUSE_PROFILE.into();
+        self.mouse.name = "鼠标模式".into();
+        self.mouse.apps.clear();
+        let mut seen = std::collections::HashSet::from([MOUSE_PROFILE.to_string()]);
         for (i, p) in self.profiles.iter_mut().enumerate() {
             if p.id.is_empty() || !seen.insert(p.id.clone()) {
                 p.id = format!("profile-{i}-{}", seen.len());
@@ -250,6 +302,8 @@ impl Config {
                 *a = normalize_app(a);
             }
             p.apps.retain(|a| !a.is_empty());
+        }
+        for p in self.profiles.iter_mut().chain([&mut self.mouse]) {
             for s in [&mut p.left_stick, &mut p.right_stick] {
                 s.speed = clamp(s.speed, 0.1, 5.0, 1.0);
             }
@@ -264,8 +318,11 @@ impl Config {
         self.profiles.iter().find(|p| p.id == id)
     }
 
-    /// A manual choice wins, then the program in front, then the default profile.
+    /// Mouse mode has one profile. Otherwise a manual choice wins, then the program in front, then the default profile.
     pub fn resolve(&self, forced: Option<&str>, app: &str) -> &Profile {
+        if self.mode == Mode::Mouse {
+            return &self.mouse;
+        }
         let app = normalize_app(app);
         forced
             .and_then(|id| self.profile(id))
@@ -275,7 +332,8 @@ impl Config {
     }
 
     pub fn uses_voice(&self) -> bool {
-        self.profiles.iter().flat_map(|p| p.bindings.values()).any(|b| [&b.press, &b.hold, &b.double].contains(&&Action::Voice))
+        let profiles = self.profiles.iter().chain((self.mode == Mode::Mouse).then_some(&self.mouse));
+        profiles.flat_map(|p| p.bindings.values()).any(|b| [&b.press, &b.hold, &b.double].contains(&&Action::Voice))
     }
 
     /// Loads the file. An unreadable file is set aside, never overwritten.
@@ -355,6 +413,19 @@ mod tests {
         assert_eq!(c.resolve(None, "chrome").id, "default");
         assert_eq!(c.resolve(Some("default"), "codex").id, "default");
         assert_eq!(c.resolve(Some("missing"), "").id, "default");
+    }
+
+    #[test]
+    fn mouse_mode_is_off_for_older_files_and_applies_everywhere_when_on() {
+        let mut c = Config::parse(r#"{"version":2,"profiles":[{"id":"mouse-mode","apps":["codex"]}]}"#).unwrap();
+        assert_eq!((c.mode, &c.mouse), (Mode::Agent, &mouse_profile()));
+        assert_ne!(c.profiles[0].id, MOUSE_PROFILE);
+        let own = c.profiles[0].id.clone();
+        assert_eq!(c.resolve(None, "codex").id, own);
+        c.mode = Mode::Mouse;
+        assert_eq!(c.resolve(Some(&own), "codex").id, MOUSE_PROFILE);
+        c.mouse.left_stick.speed = 99.0;
+        assert_eq!(c.sanitized().mouse.left_stick.speed, 5.0);
     }
 
     #[test]
