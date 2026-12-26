@@ -94,7 +94,7 @@ export function App() {
 
 function VoiceState({ status }: { status: Status }) {
   if (status.talking) return <span className="dot live">正在听</span>;
-  if (status.helper === "ready") return status.toolbar ? <span className="dot good">语音就绪</span> : <span className="dot warn">豆包工具栏没有打开</span>;
+  if (status.helper === "ready") return status.toolbar ? <span className="dot good">语音就绪</span> : <span className="dot warn">豆包输入法没有运行</span>;
   if (status.helper === "starting") return <span className="dot warn">等待允许语音组件</span>;
   return <button type="button" onClick={() => api.launchVoice()}>启用语音</button>;
 }

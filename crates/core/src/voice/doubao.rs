@@ -1,13 +1,17 @@
 //! Finds the Doubao toolbar, presses its microphone button and checks that Doubao really records.
-//! Verified with Doubao input method 1.1.3.7.
+//!
+//! The toolbar window always exists. Doubao only hides it while another input method is active or no text field has the
+//! focus, and its button works even then: Doubao takes over from the other input method, records, and gives it back.
+//! Verified with Doubao input method 1.1.3.7 and 1.2.0.15.
 use super::VoiceEvent;
 use crate::foreground::process_name;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
-use windows::core::{Interface, BOOL};
+use windows::core::{w, Interface, BOOL};
 use windows::Win32::Foundation::*;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Registry::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -25,7 +29,7 @@ pub struct Toolbar {
     height: i32,
 }
 
-/// The menu uses the same window class, so the shape tells the toolbar apart.
+/// Other windows of Doubao use the same class, so the shape tells the toolbar apart.
 fn looks_like_toolbar(width: i32, height: i32) -> bool {
     height > 0 && (width as f64 / height as f64 - SIZE.0 / SIZE.1).abs() < 0.15
 }
@@ -38,7 +42,7 @@ pub fn toolbar() -> Option<Toolbar> {
     unsafe extern "system" fn visit(hwnd: HWND, found: LPARAM) -> BOOL {
         let mut class = [0u16; 64];
         let n = GetClassNameW(hwnd, &mut class) as usize;
-        if !IsWindowVisible(hwnd).as_bool() || String::from_utf16_lossy(&class[..n]) != CLASS {
+        if String::from_utf16_lossy(&class[..n]) != CLASS {
             return true.into();
         }
         let (mut r, mut pid) = (RECT::default(), 0);
@@ -90,6 +94,18 @@ fn wait(pid: u32, recording: bool, ms: u64) -> bool {
     }
 }
 
+/// Doubao keeps this key while it stands in for another input method, from the switch until it has switched back.
+fn standing_in() -> bool {
+    let mut key = HKEY::default();
+    unsafe {
+        let open = RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software\\DoubaoIme\\GlobalVoice"), None, KEY_READ, &mut key).is_ok();
+        if open {
+            let _ = RegCloseKey(key);
+        }
+        open
+    }
+}
+
 fn click(bar: Toolbar) -> bool {
     let (x, y) = button_at(bar.width, bar.height);
     let at = LPARAM(((y << 16) | x) as isize);
@@ -113,15 +129,21 @@ static OURS: AtomicBool = AtomicBool::new(false);
 pub fn start() -> VoiceEvent {
     let fail = |m: &str| VoiceEvent::Failed { message: m.into() };
     let Some(bar) = toolbar() else {
-        return fail("没有找到豆包工具栏，请在豆包输入法设置里打开它");
+        return fail("没有找到豆包输入法，请确认它正在运行");
     };
     // The button is a toggle. If the user is already talking, pressing it would cut them off.
     if is_recording(bar.pid) {
         return if OURS.load(Relaxed) { VoiceEvent::Started } else { fail("豆包已经在录音") };
     }
-    // A press can get lost. It is only repeated while Doubao is certainly not recording.
-    for patience in [900, 1500] {
-        if !click(bar) {
+    // After the last recording Doubao is still switching back for a moment and ignores the button.
+    let t = Instant::now();
+    while standing_in() && t.elapsed() < Duration::from_millis(1500) {
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    // A press can get lost. It is only repeated while Doubao is certainly not recording, and not about to: a second
+    // press during the switch would cancel it.
+    for (attempt, patience) in [900, 1500].into_iter().enumerate() {
+        if (attempt == 0 || !standing_in()) && !click(bar) {
             return fail("点不到豆包的麦克风按钮");
         }
         OURS.store(true, Relaxed);
@@ -129,7 +151,7 @@ pub fn start() -> VoiceEvent {
             return VoiceEvent::Started;
         }
     }
-    fail("豆包没有开始录音，请检查麦克风")
+    fail("豆包没有开始录音。请检查麦克风；如果正在用别的输入法，还要在豆包设置里打开“全局唤起语音”")
 }
 
 /// Ends a recording we started, and only reports success once Doubao has really stopped.
@@ -158,6 +180,7 @@ mod tests {
     fn shape_and_button_match_the_measured_toolbar() {
         assert!(looks_like_toolbar(312, 79) && looks_like_toolbar(178, 45));
         assert!(!looks_like_toolbar(403, 217) && !looks_like_toolbar(10, 0));
+        assert!(!looks_like_toolbar(606, 89) && !looks_like_toolbar(232, 77), "other hidden windows of Doubao");
         assert_eq!(button_at(312, 79), (89, 35));
     }
 }

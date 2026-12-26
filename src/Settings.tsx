@@ -69,13 +69,13 @@ export function Settings({ info, config, status, update, replace, report }: Prop
           <label className="field">
             <span>方式</span>
             <select value={config.voice.mode} onChange={(e) => set({ voice: { ...config.voice, mode: e.target.value as Config["voice"]["mode"] } })}>
-              <option value="doubao">豆包输入法：点击工具栏上的麦克风</option>
+              <option value="doubao">豆包输入法：用着别的输入法也能直接说</option>
               <option value="keys">其他输入法：按住快捷键</option>
             </select>
           </label>
         )}
         {config.voice.mode === "doubao" ? (
-          <p className="note">豆包会忽略模拟的快捷键，所以改为点击它工具栏上的麦克风。请在豆包设置里保持“展示工具栏”打开。豆包以管理员身份运行，因此语音组件也需要你在系统弹窗里允许一次，退出软件后它会一起关闭。</p>
+          <p className="note">不用先切换到豆包，工具栏没有显示也可以：按下时自动换成豆包，说完换回原来的输入法。需要在豆包设置里打开“全局唤起语音”。豆包以管理员身份运行，因此语音组件也需要你在系统弹窗里允许一次，退出软件后它会一起关闭。</p>
         ) : (
           <div className="field">
             <span>语音快捷键，手柄按住多久它就按住多久</span>

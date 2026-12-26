@@ -1,8 +1,9 @@
 //! Voice typing through the Doubao input method on Windows.
 //!
-//! Doubao ignores simulated shortcuts, but the microphone button on its toolbar works. Doubao runs elevated, so
-//! Windows only accepts clicks from an elevated program. That one step lives in a small helper process
-//! (`vibe-remote-voice`). It connects back to us, knows only "start" and "stop", and exits with the connection.
+//! Doubao ignores simulated shortcuts: Windows marks them, and no program can take the mark off. The microphone button on
+//! its toolbar works though, even while the toolbar is hidden. Doubao runs elevated, so Windows only accepts clicks from
+//! an elevated program. That one step lives in a small helper process (`vibe-remote-voice`). It connects back to us,
+//! knows only "start" and "stop", and exits with the connection.
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
@@ -145,8 +146,8 @@ impl Helper {
     }
 }
 
-/// Whether the Doubao toolbar, which carries the microphone button, is on screen.
-pub fn toolbar_visible() -> bool {
+/// Whether there is a Doubao toolbar, which carries the microphone button. It does not have to be on screen.
+pub fn toolbar_found() -> bool {
     #[cfg(windows)]
     return doubao::toolbar().is_some();
     #[cfg(not(windows))]

@@ -616,7 +616,7 @@ fn run(config: Config, hub: Arc<Hub>, helper: Helper, rx: Receiver<Command>, com
                 std::thread::spawn(focus::prepare);
             }
             m.status.pads = g.gamepads().map(|(id, p)| Pad { id: id.into(), name: p.name().to_string() }).collect();
-            m.status.toolbar = m.config.voice.mode == VoiceMode::Doubao && voice::toolbar_visible();
+            m.status.toolbar = m.config.voice.mode == VoiceMode::Doubao && voice::toolbar_found();
             m.status.helper = m.helper.state();
         }
         m.status.pad = pad.map(usize::from);
